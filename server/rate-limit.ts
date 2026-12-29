@@ -1,5 +1,5 @@
 import { sql } from './db'
-import { newId } from './password'
+import { randomUUID } from 'node:crypto'
 
 export function clientIp(request: Request): string {
   const forwarded = request.headers.get('x-forwarded-for')
@@ -21,7 +21,7 @@ export async function tooManyAttempts(bucket: string, limit: number, windowMinut
 }
 
 export async function recordAttempt(bucket: string): Promise<void> {
-  await sql('insert into auth_attempts (id, bucket) values ($1, $2)', [newId('try'), bucket])
+  await sql('insert into auth_attempts (id, bucket) values ($1, $2)', [randomUUID(), bucket])
 }
 
 function isIp(value: string): boolean {

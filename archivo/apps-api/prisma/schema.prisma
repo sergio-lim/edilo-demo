@@ -1,0 +1,391 @@
+// Modelo mínimo de EDILO (docs/PLAN.md + docs/DECISIONES.md).
+// Tablas en snake_case. Campos en camelCase para el cliente Prisma.
+// Día de disponibilidad: 0 = domingo … 6 = sábado. Horarios HH:mm, Uruguay (UTC-3).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Rol {
+  RESIDENTE
+  ADMIN_EDIFICIO
+  OPERADOR_SERVIPORT
+  ADMIN
+
+  @@map("rol")
+}
+
+enum EstadoUsuario {
+  INVITADO
+  PENDIENTE
+  APROBADO
+  BLOQUEADO
+
+  @@map("estado_usuario")
+}
+
+enum EstadoSolicitud {
+  PENDIENTE_CONFIRMACION
+  PENDIENTE_AUTORIZACION
+  CONFIRMADA
+  PERSONAL_ASIGNADO
+  EN_PROCESO
+  TRABAJO_TERMINADO
+  FINALIZADA
+  CANCELADA
+  RECHAZADA
+
+  @@map("estado_solicitud")
+}
+
+enum ModalidadCobro {
+  GASTOS_COMUNES
+  PAGO_PARTICULAR
+  A_CARGO_EDIFICIO
+
+  @@map("modalidad_cobro")
+}
+
+enum EstadoCargo {
+  BORRADOR
+  APROBADO
+  EXPORTADO
+  FACTURADO
+  ANULADO
+
+  @@map("estado_cargo")
+}
+
+enum EstadoAsignacion {
+  ASIGNADA
+  EN_CURSO
+  TRABAJO_TERMINADO
+  VALIDADA
+
+  @@map("estado_asignacion")
+}
+
+model Edificio {
+  id                String           @id @default(cuid())
+  nombre            String
+  direccion         String
+  administracion    String
+  modalidadesCobro  ModalidadCobro[]
+  acuerdoFecha      DateTime?
+  acuerdoReferencia String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  torres        Torre[]
+  apartamentos  Apartamento[]
+  usuarios      Usuario[]
+  servicios     ServicioEdificio[]
+  solicitudes   Solicitud[]
+  cargos        Cargo[]
+  auditorias    Auditoria[]
+
+  @@index([nombre])
+  @@map("edificio")
+}
+
+model Torre {
+  id         String   @id @default(cuid())
+  edificioId String
+  nombre     String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  edificio     Edificio      @relation(fields: [edificioId], references: [id])
+  apartamentos Apartamento[]
+
+  @@index([edificioId])
+  @@map("torre")
+}
+
+model Apartamento {
+  id         String   @id @default(cuid())
+  edificioId String
+  torreId    String?
+  numero     String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  edificio    Edificio             @relation(fields: [edificioId], references: [id])
+  torre       Torre?               @relation(fields: [torreId], references: [id])
+  residentes  UsuarioApartamento[]
+  solicitudes Solicitud[]
+
+  @@index([edificioId])
+  @@index([torreId])
+  @@map("apartamento")
+}
+
+/// Un residente puede estar en más de un apartamento del mismo edificio.
+model UsuarioApartamento {
+  id            String   @id @default(cuid())
+  usuarioId     String
+  apartamentoId String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  usuario     Usuario     @relation(fields: [usuarioId], references: [id])
+  apartamento Apartamento @relation(fields: [apartamentoId], references: [id])
+
+  @@unique([usuarioId, apartamentoId])
+  @@index([apartamentoId])
+  @@map("usuario_apartamento")
+}
+
+model Usuario {
+  id           String        @id @default(cuid())
+  email        String        @unique
+  passwordHash String?
+  nombre       String
+  apellido     String
+  telefono     String?
+  rol          Rol
+  estado       EstadoUsuario @default(INVITADO)
+  edificioId   String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  edificio           Edificio?            @relation(fields: [edificioId], references: [id])
+  apartamentos       UsuarioApartamento[]
+  solicitudes        Solicitud[]          @relation("SolicitudResidente")
+  autorizaciones     Solicitud[]          @relation("SolicitudAutorizador")
+  asignacionesHechas Solicitud[]          @relation("SolicitudAsignador")
+  validaciones       Asignacion[]         @relation("AsignacionValidador")
+  evidencias         Evidencia[]
+  calificaciones     Calificacion[]
+  auditorias         Auditoria[]
+
+  @@index([edificioId])
+  @@index([rol])
+  @@index([estado])
+  @@map("usuario")
+}
+
+model Servicio {
+  id                   String           @id @default(cuid())
+  categoria            String
+  nombre               String
+  descripcion          String
+  duracionMin          Int
+  precioBase           Decimal          @db.Decimal(12, 2)
+  requiereAutorizacion Boolean          @default(true)
+  modalidades          ModalidadCobro[]
+  activo               Boolean          @default(true)
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  edificios ServicioEdificio[]
+
+  @@index([categoria])
+  @@index([activo])
+  @@map("servicio")
+}
+
+model ServicioEdificio {
+  id          String           @id @default(cuid())
+  edificioId  String
+  servicioId  String
+  precio      Decimal          @db.Decimal(12, 2)
+  activo      Boolean          @default(true)
+  modalidades ModalidadCobro[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  edificio         Edificio         @relation(fields: [edificioId], references: [id])
+  servicio         Servicio         @relation(fields: [servicioId], references: [id])
+  disponibilidades Disponibilidad[]
+  solicitudes      Solicitud[]
+
+  @@unique([edificioId, servicioId])
+  @@index([edificioId])
+  @@index([servicioId])
+  @@map("servicio_edificio")
+}
+
+model Disponibilidad {
+  id                   String   @id @default(cuid())
+  servicioEdificioId   String
+  diaSemana            Int
+  horaDesde            String
+  horaHasta            String
+  cupo                 Int
+  empleadosRequeridos  Int      @default(1)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  servicioEdificio ServicioEdificio @relation(fields: [servicioEdificioId], references: [id])
+
+  @@unique([servicioEdificioId, diaSemana, horaDesde, horaHasta])
+  @@index([servicioEdificioId])
+  @@index([diaSemana])
+  @@map("disponibilidad")
+}
+
+model Solicitud {
+  id                 String           @id @default(cuid())
+  residenteId        String
+  edificioId         String
+  apartamentoId      String?
+  servicioEdificioId String
+  fechaHora          DateTime
+  fechaFinEstimada   DateTime?
+  estado             EstadoSolicitud
+  importe            Decimal          @db.Decimal(12, 2)
+  modalidad          ModalidadCobro
+  autorizadoPorId    String?
+  autorizadoEn       DateTime?
+  asignadoPorId      String?
+  asignadoEn         DateTime?
+  notas              String?
+  motivoRechazo      String?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  residente        Usuario          @relation("SolicitudResidente", fields: [residenteId], references: [id])
+  edificio         Edificio         @relation(fields: [edificioId], references: [id])
+  apartamento      Apartamento?     @relation(fields: [apartamentoId], references: [id])
+  servicioEdificio ServicioEdificio @relation(fields: [servicioEdificioId], references: [id])
+  autorizadoPor    Usuario?         @relation("SolicitudAutorizador", fields: [autorizadoPorId], references: [id])
+  asignadoPor      Usuario?         @relation("SolicitudAsignador", fields: [asignadoPorId], references: [id])
+  asignaciones     Asignacion[]
+  cargo            Cargo?
+  evidencias       Evidencia[]
+  calificacion     Calificacion?
+
+  @@index([edificioId])
+  @@index([estado])
+  @@index([fechaHora])
+  @@index([residenteId])
+  @@index([apartamentoId])
+  @@map("solicitud")
+}
+
+/// Personal operativo. No tiene por qué ser usuario de la app.
+model Empleado {
+  id        String   @id @default(cuid())
+  nombre    String
+  apellido  String
+  telefono  String?
+  email     String?
+  puesto    String?
+  activo    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  asignaciones Asignacion[]
+
+  @@index([activo])
+  @@map("empleado")
+}
+
+model Asignacion {
+  id            String           @id @default(cuid())
+  solicitudId   String
+  empleadoId    String
+  estado        EstadoAsignacion @default(ASIGNADA)
+  inicioReal    DateTime?
+  finReal       DateTime?
+  validadoPorId String?
+  validadoEn    DateTime?
+  observaciones String?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  solicitud   Solicitud   @relation(fields: [solicitudId], references: [id])
+  empleado    Empleado    @relation(fields: [empleadoId], references: [id])
+  validadoPor Usuario?    @relation("AsignacionValidador", fields: [validadoPorId], references: [id])
+  evidencias  Evidencia[]
+
+  @@index([solicitudId])
+  @@index([empleadoId])
+  @@index([estado])
+  @@index([validadoPorId])
+  @@map("asignacion")
+}
+
+model Cargo {
+  id                String      @id @default(cuid())
+  solicitudId       String      @unique
+  edificioId        String
+  periodo           String
+  importe           Decimal     @db.Decimal(12, 2)
+  estado            EstadoCargo @default(BORRADOR)
+  aprobadoEn        DateTime?
+  exportadoEn       DateTime?
+  referenciaExterna String?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  solicitud Solicitud @relation(fields: [solicitudId], references: [id])
+  edificio  Edificio  @relation(fields: [edificioId], references: [id])
+
+  @@index([edificioId])
+  @@index([edificioId, periodo])
+  @@index([periodo])
+  @@index([estado])
+  @@map("cargo")
+}
+
+model Evidencia {
+  id           String   @id @default(cuid())
+  solicitudId  String
+  asignacionId String?
+  autorId      String
+  ruta         String
+  comentario   String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  solicitud  Solicitud   @relation(fields: [solicitudId], references: [id])
+  asignacion Asignacion? @relation(fields: [asignacionId], references: [id])
+  autor      Usuario     @relation(fields: [autorId], references: [id])
+
+  @@index([solicitudId])
+  @@index([autorId])
+  @@map("evidencia")
+}
+
+model Calificacion {
+  id          String   @id @default(cuid())
+  solicitudId String   @unique
+  usuarioId   String
+  puntaje     Int
+  comentario  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  solicitud Solicitud @relation(fields: [solicitudId], references: [id])
+  usuario   Usuario   @relation(fields: [usuarioId], references: [id])
+
+  @@index([usuarioId])
+  @@map("calificacion")
+}
+
+model Auditoria {
+  id         String   @id @default(cuid())
+  usuarioId  String?
+  edificioId String?
+  accion     String
+  entidad    String
+  entidadId  String
+  detalle    String?
+  createdAt  DateTime @default(now())
+
+  usuario  Usuario?  @relation(fields: [usuarioId], references: [id])
+  edificio Edificio? @relation(fields: [edificioId], references: [id])
+
+  @@index([edificioId])
+  @@index([entidad, entidadId])
+  @@index([usuarioId])
+  @@index([createdAt])
+  @@map("auditoria")
+}

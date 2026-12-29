@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: edilo-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: edilo
+      POSTGRES_PASSWORD: edilo
+      POSTGRES_DB: edilo
+    ports:
+      - "5432:5432"
+    volumes:
+      - edilo_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U edilo -d edilo"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  edilo_pgdata:

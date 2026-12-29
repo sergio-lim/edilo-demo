@@ -4,16 +4,20 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "next dev --hostname 127.0.0.1 --port 5173",
+    "dev": "node scripts/migrate.mjs && next dev --hostname 127.0.0.1 --port 5173",
     "build": "next build && node scripts/migrate.mjs",
     "start": "node scripts/migrate.mjs && next start --hostname 0.0.0.0 --port ${PORT:-3000}",
-    "lint": "oxlint"
+    "lint": "oxlint",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "migrate": "node scripts/migrate.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",
     "@tailwindcss/postcss": "^4.3.5",
     "@tailwindcss/vite": "^4.3.5",
     "lucide-react": "^1.94.0",
+    "nodemailer": "^11.4.1",
     "next": "^16.5.3",
     "pg": "^8.23.1",
     "postcss": "^8.5.35",
@@ -23,14 +27,17 @@
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "oxlint": "^1.98.0",
     "typescript": "~7.1.2",
-    "vite": "^8.4.5"
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=20.9"

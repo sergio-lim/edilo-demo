@@ -67,7 +67,7 @@ export function AppShell({
           })}
         </nav>
         <div className="mt-auto border-t border-white/10 px-4 py-4">
-          <p className="truncate text-sm font-bold">{user.name}</p>
+          <p className="truncate text-sm font-bold">{user.nombre}</p>
           <p className="truncate text-xs text-white/60">{user.email}</p>
           <button
             type="button"
@@ -118,7 +118,7 @@ export function AppShell({
         <main className="mx-auto min-h-0 w-full max-w-6xl flex-1 overflow-y-auto px-4 py-5 pb-6 lg:px-8 lg:py-8">{children}</main>
 
         <nav className="z-30 shrink-0 border-t border-slate-200 bg-white/95 shadow-[0_-8px_24px_rgba(11,31,58,0.06)] backdrop-blur lg:hidden">
-          <div className={`mx-auto grid max-w-lg px-1 py-1.5 ${nav.length === 5 ? 'grid-cols-5' : nav.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+          <div className="mx-auto flex max-w-lg gap-1 overflow-x-auto px-1 py-1.5">
             {nav.map((item) => {
               const Icon = item.icon
               const selected = item.id === active
@@ -127,7 +127,7 @@ export function AppShell({
                   key={item.id}
                   type="button"
                   onClick={() => onNavigate(item.id)}
-                  className={`flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-bold ${
+                  className={`flex min-h-14 min-w-16 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-bold ${
                     selected ? 'text-ink' : 'text-slate-500'
                   }`}
                 >

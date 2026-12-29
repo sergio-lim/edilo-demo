@@ -1,0 +1,67 @@
+# EDILO — Decisiones
+
+Este documento registra las decisiones tomadas cuando la definición no daba un detalle, eligiendo siempre la opción más simple, y las decisiones anteriores que quedan anuladas.
+
+## 1. Decisiones de la redefinición (2026-12-28)
+
+| # | Tema | Decisión | Motivo |
+|---|---|---|---|
+| D-01 | Base tecnológica | Una sola aplicación Next.js full-stack (Next.js 16, React 19, TypeScript, Tailwind CSS 4, PostgreSQL 16), partiendo de la demo de la rama `demo-railway`. El esqueleto NestJS + Prisma de `apps/api` y el plan de app Flutter quedan descartados y archivados. | El brief pide web adaptable e instalable como PWA con Next.js, TypeScript, PostgreSQL y Tailwind. La demo ya funciona así, está publicada en Railway y tiene acceso, roles, sesiones, límite de intentos, migraciones y Modo demo. No se encontró una razón fuerte para mantener una API aparte ni una app nativa. |
+| D-02 | Acceso a datos | SQL parametrizado con `pg` y migraciones SQL versionadas, como la demo, en lugar de Prisma. | Ya está funcionando; las restricciones de integridad necesarias (únicas parciales, bloqueos consultivos) se escriben directo en SQL. Cambiar a Prisma no aporta al alcance. |
+| D-03 | Repositorio de despliegue | La construcción se hace en `main` de `sergio-lim/edilo`. Para publicar desde ahí, conviene dar permiso a Railway sobre el repo privado y retirar el repo público temporal `sergio-lim/edilo-demo`. | Evita mantener el código en un repo público y en una rama aparte. Requiere una acción de Sergio en Railway o GitHub. |
+| D-04 | Demo pública actual | Sigue publicada en Railway hasta que Sergio diga que se quite. La construcción no la deja fuera de servicio sin avisar. | Sergio pidió que estuviera siempre disponible. |
+| D-05 | Edificio con varias empresas | Cada relación entre un edificio y una empresa es un registro de edificio propio, con sus apartamentos, residentes, invitación, precios y horarios. | Es la forma más simple de garantizar que cada empresa vea solo sus datos (R11), sin compartir filas entre empresas. |
+| D-06 | Residente en varios edificios | Una sola cuenta de residente con varias membresías (una por edificio y apartamento), cada una con su estado de aprobación. | El brief dice que puede pertenecer a varios edificios. Una cuenta evita duplicar correos y contraseñas. |
+| D-07 | Un rol por usuario | Cada usuario tiene un solo rol. El superadministrador no opera como empresa. | Simplifica permisos y pantallas. Si alguien necesita dos roles, usa dos cuentas. |
+| D-08 | Correo único | El correo es único por ámbito real o demo. | Ya funciona así en la demo y permite que los usuarios demo tengan correos fijos. |
+| D-09 | Invitación | Cada edificio tiene un código corto y un enlace (con QR) de invitación, que la empresa o la administración pueden renovar. Al renovar, el anterior deja de servir. | Simple para compartir por WhatsApp o en papel, y permite cortar invitaciones filtradas. |
+| D-10 | Capacidad del turno | La capacidad se define por servicio a nivel empresa (cuántos trabajos de ese servicio puede hacer al mismo tiempo), más una capacidad por edificio y servicio (por defecto 1). | La empresa tiene equipos limitados que atienden varios edificios, y un edificio suele tener un solo espacio (una barbacoa). |
+| D-11 | Superposición por duración | Dos turnos del mismo servicio que se superponen en el tiempo compiten por la misma capacidad. | Evita asignar más trabajos simultáneos de los que la empresa puede hacer cuando el intervalo es menor que la duración. |
+| D-12 | Horarios | Horario semanal por servicio, con horario propio opcional por edificio. Intervalo entre inicios igual a la duración si no se define otro. | Cubre horarios distintos por edificio sin obligar a configurarlos. |
+| D-13 | Anticipación y horizonte | Anticipación mínima de 2 horas y horizonte de reserva de 30 días, configurables por empresa. | Valores razonables para limpieza de barbacoas; la demo usaba 14 días sin anticipación mínima. |
+| D-14 | Plazo de reserva en varias etapas | El plazo de 24 horas se aplica a cada etapa pendiente (presupuesto, aprobación, confirmación) y se reinicia al avanzar de etapa. La reserva nunca dura más allá del inicio del turno. | Si el plazo corriera desde el envío, una solicitud con presupuesto y aprobación podría vencer antes de llegar a la empresa. |
+| D-15 | Rechazo de una propuesta de cambio | La solicitud vuelve al estado que tenía antes de la propuesta (Pendiente de confirmación o Confirmada) con el horario original, que seguía reservado. La empresa decide después. | Rechazar la propuesta no significa cancelar el pedido; el residente quería el horario original. |
+| D-16 | Propuesta sin respuesta | Si el solicitante no responde la propuesta en el plazo y la solicitud estaba Pendiente de confirmación, queda Vencida y se liberan los dos horarios. Si ya estaba Confirmada, sigue Confirmada en el horario original y solo se libera el turno propuesto. | El brief incluye "dejar vencer otra propuesta" y el estado Vencida. Una solicitud ya confirmada no debería perderse porque el residente no contestó una reprogramación. |
+| D-17 | Propuesta sobre una solicitud confirmada | La empresa puede proponer otro horario también a una solicitud Confirmada. Si se rechaza, sigue Confirmada en el horario original. | Permite reprogramar sin cancelar y volver a pedir. |
+| D-18 | Quién cancela y cargos | Pueden cancelar el residente (las propias), la administración (sus edificios) y la empresa. Solo la cancelación tardía de una solicitud Confirmada hecha por el residente (o por la administración en su nombre) habilita a la empresa a cobrar. Si cancela la empresa, no hay cargo. Cancelar antes de confirmar nunca genera cargo. | El brief habla de la cancelación del residente; cobrar cuando cancela la empresa sería injusto. |
+| D-19 | No realizada | No genera cargo por defecto. La empresa puede decidir generar uno, igual que en la cancelación tardía. | Mantiene la misma lógica para los casos en que el servicio no se prestó. |
+| D-20 | Presupuesto | La empresa carga importe y detalle; el solicitante lo acepta o rechaza. Si lo rechaza, la solicitud queda Rechazada con motivo. La empresa puede reemplazar un presupuesto todavía no respondido. Si la solicitud la cargó la empresa por teléfono, la empresa puede registrar la respuesta en nombre del solicitante. | Es el circuito más simple y deja registro. |
+| D-21 | Solicitud cargada por la empresa | Puede quedar Pendiente de confirmación o crearse Confirmada, salvo que esté a presupuestar o requiera aprobación del edificio; en esos casos sigue el orden normal. | La empresa ya habló con el vecino, pero no puede saltear un presupuesto ni una autorización. |
+| D-22 | Superposición de trabajador | Es una advertencia, no un bloqueo. Si la empresa asigna igual, queda registrado. | El brief pide "avisar", no impedir. |
+| D-23 | En ejecución | Es opcional: se puede finalizar directamente desde Confirmada. | El brief no exige marcar el inicio; obligarlo agregaría un paso sin valor. |
+| D-24 | Aprobación de solicitudes y de gastos | Son dos cosas distintas: la aprobación de la solicitud (estado Pendiente de aprobación, solo si el servicio lo requiere) y la aprobación del cargo por la administración después de finalizado. | El brief menciona ambas: estados de solicitud y aprobación de gastos. |
+| D-25 | Cierre con cargos pendientes | Se permite cerrar el mes con cargos Pendientes, avisando. Esos cargos siguen pendientes de revisión y, si se aprueban después del cierre, se tratan como ajuste en el período abierto siguiente. | No trabar el cierre por un cargo sin revisar, sin modificar un período cerrado. |
+| D-26 | Proceso de vencimientos | Corre dentro del servicio web cada 5 minutos, con bloqueo para no duplicarse. Además, toda lectura trata como vencidas las reservas vencidas. | No depende de un servicio extra y la disponibilidad es correcta aunque el proceso se atrase. |
+| D-27 | Prueba vencida | La empresa pasa a solo lectura: consulta y exporta, pero no crea solicitudes nuevas, hasta que se active la suscripción. | No se pierden datos ni se corta el acceso a lo ya hecho. |
+| D-28 | Correo | Envío por SMTP configurado con variables de entorno. Si no está configurado o falla, el aviso en la aplicación se crea igual. | Desacopla la operación del correo. El proveedor SMTP lo define Sergio al publicar. |
+| D-29 | Entorno de demo | Misma aplicación y base, con datos marcados como demo y sesiones demo separadas, como hoy. | Ya funciona y tiene reinicio; una base aparte duplicaría despliegue. |
+| D-30 | Diseño | Se mantiene la base visual de la demo: azul marino #0B1F3A y blanco, Plus Jakarta Sans, iconos lucide. | Sergio pidió azul marino y blanco; no hay pedido nuevo de cambio. |
+| D-31 | Pedido en menos de un minuto | Si el residente tiene un solo edificio, queda preseleccionado; se preselecciona el último servicio usado. | Reduce pasos para el caso más común. |
+| D-32 | Moneda e importes | Importes con dos decimales; moneda por defecto UYU, país UY, zona horaria America/Montevideo. | Configurables por empresa según el brief. |
+| D-33 | Fotos y calificación | Quedan fuera de esta versión. | No aparecen en el brief nuevo. |
+| D-34 | Servicios periódicos | Se cargan como solicitudes individuales. | La recurrencia no está en el alcance; se puede agregar después. |
+| D-35 | Herramientas de prueba | Vitest para pruebas unitarias y de integración, Playwright para punta a punta. | Herramientas estándar para TypeScript y Next.js. |
+| D-36 | Imágenes de marca | Se guardan en un volumen o almacenamiento de objetos configurado por variables de entorno; la base guarda la referencia. | El sistema de archivos de Railway no es persistente entre despliegues sin volumen. |
+| D-37 | Estados internos | En la base, los estados se guardan en snake_case sin tildes (`pendiente_confirmacion`); en pantalla se muestran con el nombre completo ("Pendiente de confirmación"). | Evita problemas de codificación sin cambiar lo que ve el usuario. |
+| D-38 | Administrador de edificio y empresa | Un administrador de edificio queda vinculado a los edificios que le asigna la empresa. Si el mismo edificio físico trabaja con dos empresas, la administración tiene una asignación por cada registro de edificio. | Consecuencia simple de D-05. |
+| D-39 | Ubicación del código Next.js | La aplicación Next.js de la rama `demo-railway` se trajo a la raíz de `main`, no a `apps/web`. El esqueleto NestJS de `apps/api` se archivó en `archivo/apps-api`. | Es la opción más simple: la demo ya estaba pensada para correr y publicarse desde la raíz, con `railway.json` y migraciones en esa ubicación. |
+| D-40 | Límites iniciales de los planes | Estándar: 5 edificios y 40 usuarios. Premium: 20 edificios y 150 usuarios. El superadministrador puede cambiarlos. | La documentación deja los números configurables y no fija valores. |
+| D-41 | Esquema de la demo | La migración `004_modelo.sql` reemplaza las tablas de la demo por el modelo de TECNICO.md. | El esquema anterior no cubre membresías, 11 estados, cargos ni aislamiento por el modelo nuevo. `main` no tenía esa base en producción. |
+| D-42 | Base local | La aplicación exige `DATABASE_URL` y PostgreSQL 16. Se dejó de usar PGlite. | Las pruebas de concurrencia y los bloqueos consultivos tienen que correr contra PostgreSQL real. |
+| D-43 | Logos | En esta versión el logo y el icono se cargan como URL. | Evita depender de un almacenamiento de archivos antes de tener el volumen de Railway. La base guarda solo la referencia, como pide D-36. |
+| D-44 | Prueba inicial | Al crear una empresa, la prueba dura 14 días. | La documentación pide un período configurable y no fija la duración inicial. |
+
+## 2. Decisiones anteriores (2026-11-08) y su estado
+
+| # | Decisión anterior | Estado | Motivo |
+|---|---|---|---|
+| A-1 | Autoriza la administración del edificio, con "Pendiente de autorización" obligatorio en todo servicio cobrado a gastos comunes. | **Anulada en parte** | Ahora la aprobación del edificio existe solo si el servicio la requiere (configurable por servicio y edificio). La administración además aprueba gastos después de finalizado (D-24). |
+| A-2 | Acuerdo con cada administración registrado por edificio; sin acuerdo, la modalidad de gastos comunes queda bloqueada. | **Anulada** | El brief nuevo no pide registrar acuerdos. La forma de cobro se configura por servicio y edificio. |
+| A-3 | Validación de la realización por control del supervisor, con fotos. | **Anulada** | Los trabajadores no tienen acceso en esta versión; la empresa marca Finalizada. Fotos fuera de alcance (D-33). |
+| A-4 | Titularidad de repo, tiendas, dominio y base a nombre de Slim. | **Vigente** | No contradice el brief nuevo. |
+| A-5 | Alta de residentes cargada por la administración, sin auto-registro. | **Anulada** | El brief nuevo define registro del residente con código de invitación del edificio y aprobación posterior. |
+| A-6 | Stack propuesto: NestJS + PostgreSQL + Prisma, app Flutter, panel Next.js. | **Anulada** | Reemplazada por D-01. |
+| A-7 | App móvil para Android y iPhone en tiendas. | **Anulada** | El brief nuevo pide web adaptable e instalable como PWA; las apps en tiendas quedan fuera de esta versión. |
+| A-8 | Notificaciones push. | **Anulada** | El brief nuevo pide notificaciones en la aplicación y por correo. |
+
+Los documentos anteriores están en [`archivo/`](archivo/).

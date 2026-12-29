@@ -3,79 +3,58 @@ import { sql } from './db'
 import type { Role, SessionUser } from './types'
 
 const COOKIE = 'edilo_session'
-const MAX_AGE = 60 * 60 * 24 * 14
+const MAX_AGE = 60 * 60 * 24 * 30
 
 type UserRow = {
   id: string
   email: string
-  name: string
-  phone: string
-  role: Role
-  company_id: string | null
-  building_id: string | null
-  apartment: string | null
-  resident_status: string | null
-  is_demo: boolean
-  company_status: string | null
-  company_name: string | null
+  nombre: string
+  telefono: string | null
+  rol: Role
+  empresa_id: string | null
+  activo: boolean
+  es_demo: boolean
+  empresa_estado: string | null
+  empresa_nombre: string | null
   password_hash: string
-}
-
-export function json(data: unknown, status = 200, headers?: HeadersInit): Response {
-  return Response.json(data, {
-    status,
-    headers: { 'cache-control': 'private, no-store', ...headers },
-  })
-}
-
-export function fail(message: string, status = 400): Response {
-  return json({ error: message }, status)
-}
-
-export function assertMutationOrigin(request: Request): Response | null {
-  if (request.method === 'GET' || request.method === 'HEAD') return null
-  const site = request.headers.get('sec-fetch-site')
-  if (site === 'same-origin' || site === 'none') return null
-  if (!site) {
-    const origin = request.headers.get('origin')
-    if (!origin || origin === 'null') return fail('Origen no permitido', 403)
-    return null
-  }
-  return fail('Origen no permitido', 403)
 }
 
 export async function readUser(request: Request): Promise<SessionUser | null> {
   const token = readCookie(request, COOKIE)
   if (!token) return null
-  const tokenHash = hashToken(token)
   const rows = await sql<UserRow>(
-    `select u.id, u.email, u.name, u.phone, u.role, u.company_id, u.building_id, u.apartment,
-            u.resident_status, u.is_demo, u.password_hash, c.status as company_status, c.name as company_name
-     from sessions s
-     join users u on u.id = s.user_id
-     left join companies c on c.id = u.company_id
-     where s.token_hash = $1 and s.expires_at > now()`,
-    [tokenHash],
+    `select u.id, u.email, u.nombre, u.telefono, u.rol, u.empresa_id, u.activo, u.es_demo, u.password_hash,
+            e.estado as empresa_estado, e.nombre as empresa_nombre
+     from sesion s
+     join usuario u on u.id = s.usuario_id
+     left join empresa e on e.id = u.empresa_id
+     where s.token_hash = $1 and s.expira_en > now()`,
+    [hashToken(token)],
   )
   const row = rows[0]
-  if (!row) return null
+  if (!row || !row.activo) return null
   return toSession(row)
 }
 
-export async function createSession(userId: string): Promise<string> {
+export async function createSession(userId: string, esDemo: boolean): Promise<string> {
   const token = randomBytes(32).toString('hex')
   await sql(
-    `insert into sessions (id, user_id, token_hash, expires_at)
-     values ($1, $2, $3, now() + interval '14 days')`,
-    [newSessionId(), userId, hashToken(token)],
+    `insert into sesion (usuario_id, token_hash, expira_en, es_demo)
+     values ($1, $2, now() + interval '30 days', $3)`,
+    [userId, hashToken(token), esDemo],
   )
+  await sql('update usuario set ultimo_ingreso_en = now() where id = $1', [userId])
   return token
 }
 
 export async function destroySession(request: Request): Promise<void> {
   const token = readCookie(request, COOKIE)
   if (!token) return
-  await sql('delete from sessions where token_hash = $1', [hashToken(token)])
+  await sql('delete from sesion where token_hash = $1', [hashToken(token)])
+}
+
+export async function closeOtherSessions(userId: string): Promise<void> {
+  await sql('delete from sesion where usuario_id = $1', [userId])
 }
 
 export function sessionCookie(token: string, request: Request): string {
@@ -88,49 +67,64 @@ export function clearCookie(request: Request): string {
   return `${COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secure}`
 }
 
-export async function findUserByEmail(email: string, isDemo = false): Promise<UserRow | null> {
+export async function findUserByEmail(email: string, esDemo = false): Promise<UserRow | null> {
   const rows = await sql<UserRow>(
-    `select u.id, u.email, u.name, u.phone, u.role, u.company_id, u.building_id, u.apartment,
-            u.resident_status, u.is_demo, u.password_hash, c.status as company_status, c.name as company_name
-     from users u
-     left join companies c on c.id = u.company_id
-     where u.email = $1 and u.is_demo = $2`,
-    [email, isDemo],
+    `select u.id, u.email, u.nombre, u.telefono, u.rol, u.empresa_id, u.activo, u.es_demo, u.password_hash,
+            e.estado as empresa_estado, e.nombre as empresa_nombre
+     from usuario u
+     left join empresa e on e.id = u.empresa_id
+     where lower(u.email) = $1 and u.es_demo = $2`,
+    [email, esDemo],
   )
   return rows[0] ?? null
+}
+
+export async function findUserById(id: string): Promise<SessionUser | null> {
+  const rows = await sql<UserRow>(
+    `select u.id, u.email, u.nombre, u.telefono, u.rol, u.empresa_id, u.activo, u.es_demo, u.password_hash,
+            e.estado as empresa_estado, e.nombre as empresa_nombre
+     from usuario u
+     left join empresa e on e.id = u.empresa_id
+     where u.id = $1`,
+    [id],
+  )
+  return rows[0] ? toSession(rows[0]) : null
 }
 
 export function publicUser(user: SessionUser) {
   return {
     id: user.id,
     email: user.email,
-    name: user.name,
-    phone: user.phone,
-    role: user.role,
-    companyId: user.companyId,
-    buildingId: user.buildingId,
-    apartment: user.apartment,
-    residentStatus: user.residentStatus,
-    isDemo: user.isDemo,
-    companyStatus: user.companyStatus,
-    companyName: user.companyName,
+    nombre: user.nombre,
+    telefono: user.telefono,
+    rol: user.rol,
+    empresaId: user.empresaId,
+    esDemo: user.esDemo,
+    empresaEstado: user.empresaEstado,
+    empresaNombre: user.empresaNombre,
   }
+}
+
+export function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex')
+}
+
+export function newToken(): string {
+  return randomBytes(32).toString('hex')
 }
 
 function toSession(row: UserRow): SessionUser {
   return {
     id: row.id,
     email: row.email,
-    name: row.name,
-    phone: row.phone,
-    role: row.role,
-    companyId: row.company_id,
-    buildingId: row.building_id,
-    apartment: row.apartment,
-    residentStatus: row.resident_status,
-    isDemo: row.is_demo,
-    companyStatus: row.company_status,
-    companyName: row.company_name,
+    nombre: row.nombre,
+    telefono: row.telefono,
+    rol: row.rol,
+    empresaId: row.empresa_id,
+    activo: row.activo,
+    esDemo: row.es_demo,
+    empresaEstado: row.empresa_estado,
+    empresaNombre: row.empresa_nombre,
   }
 }
 
@@ -141,14 +135,6 @@ function readCookie(request: Request, name: string): string | null {
     if (key === name) return rest.join('=')
   }
   return null
-}
-
-function hashToken(token: string): string {
-  return createHash('sha256').update(token).digest('hex')
-}
-
-function newSessionId(): string {
-  return randomBytes(12).toString('hex')
 }
 
 function isSecure(request: Request): boolean {

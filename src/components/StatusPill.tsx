@@ -1,42 +1,35 @@
-import { statusLabel } from '../lib/format'
-import type { OrderStatus } from '../types'
-
-const STYLES: Record<OrderStatus, string> = {
-  esperando_aprobacion: 'bg-amber-50 text-amber-900',
-  pendiente: 'bg-sky-50 text-sky-900',
-  confirmado: 'bg-teal-50 text-teal-900',
-  hecho: 'bg-emerald-50 text-emerald-900',
-  rechazado: 'bg-rose-50 text-rose-900',
+const LABELS: Record<string, string> = {
+  pendiente_presupuesto: 'Pendiente de presupuesto',
+  pendiente_aprobacion: 'Pendiente de aprobación',
+  pendiente_confirmacion: 'Pendiente de confirmación',
+  cambio_propuesto: 'Cambio propuesto',
+  confirmada: 'Confirmada',
+  en_ejecucion: 'En ejecución',
+  finalizada: 'Finalizada',
+  rechazada: 'Rechazada',
+  cancelada: 'Cancelada',
+  vencida: 'Vencida',
+  no_realizada: 'No realizada',
 }
 
-const DOTS: Record<OrderStatus, string> = {
-  esperando_aprobacion: 'bg-amber-500',
-  pendiente: 'bg-sky-500',
-  confirmado: 'bg-teal-600',
-  hecho: 'bg-emerald-600',
-  rechazado: 'bg-rose-600',
+const STYLES: Record<string, string> = {
+  pendiente_presupuesto: 'bg-violet-50 text-violet-900',
+  pendiente_aprobacion: 'bg-orange-50 text-orange-900',
+  pendiente_confirmacion: 'bg-amber-50 text-amber-900',
+  cambio_propuesto: 'bg-sky-50 text-sky-900',
+  confirmada: 'bg-[#0B1F3A] text-white',
+  en_ejecucion: 'bg-blue-50 text-blue-900',
+  finalizada: 'bg-emerald-50 text-emerald-900',
+  rechazada: 'bg-rose-50 text-rose-900',
+  cancelada: 'bg-slate-100 text-slate-700',
+  vencida: 'bg-slate-200 text-slate-800',
+  no_realizada: 'bg-amber-100 text-yellow-950',
 }
 
-function compactLabel(status: OrderStatus) {
-  switch (status) {
-    case 'esperando_aprobacion':
-      return 'Espera'
-    case 'pendiente':
-      return 'Pendiente'
-    case 'confirmado':
-      return 'Confirmado'
-    case 'hecho':
-      return 'Hecho'
-    case 'rechazado':
-      return 'Rechazado'
-  }
-}
-
-export function StatusPill({ status, compact = false }: { status: OrderStatus; compact?: boolean }) {
+export function StatusPill({ status }: { status: string }) {
   return (
-    <span className={`inline-flex max-w-full items-center gap-1.5 rounded-full font-bold ${compact ? 'px-1.5 py-0.5 text-[10px] leading-tight' : 'px-2.5 py-1 text-sm'} ${STYLES[status]}`}>
-      <span className={`shrink-0 rounded-full ${compact ? 'h-1.5 w-1.5' : 'h-2 w-2'} ${DOTS[status]}`} />
-      <span className={compact ? 'whitespace-normal' : ''}>{compact ? compactLabel(status) : statusLabel(status)}</span>
+    <span className={`inline-flex rounded-full px-2.5 py-1 text-sm font-bold ${STYLES[status] ?? 'bg-slate-100 text-slate-700'}`}>
+      {LABELS[status] ?? status}
     </span>
   )
 }
