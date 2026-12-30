@@ -1,7 +1,9 @@
 'use client'
 
 import type { LucideIcon } from 'lucide-react'
-import { LogOut } from 'lucide-react'
+import { Bell, LogOut } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { api } from '../lib/api'
 import type { ReactNode } from 'react'
 import type { SessionUser } from '../types'
 import { Wordmark } from './BrandMark'
@@ -38,6 +40,13 @@ export function AppShell({
   onLogout: () => void
   children: ReactNode
 }) {
+  const [sinLeer, setSinLeer] = useState(0)
+  useEffect(() => {
+    if (user.rol === 'residente' || user.rol === 'superadmin') return
+    api<{ notificaciones: { leida_en: string | null }[] }>('notificaciones')
+      .then((data) => setSinLeer(data.notificaciones.filter((item) => !item.leida_en).length))
+      .catch(() => undefined)
+  }, [user.id, user.rol, active])
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden bg-sand">
       <aside className="hidden h-full w-64 shrink-0 flex-col bg-ink text-white lg:flex">
@@ -86,15 +95,23 @@ export function AppShell({
             <Wordmark />
             <p className="mt-1 truncate text-xs text-white/70">{contextLabel || roleLabel}</p>
           </div>
-          <button
-            type="button"
-            onClick={onLogout}
-            aria-label="Salir"
-            title="Salir"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-white/10"
-          >
-            <LogOut className="h-4 w-4" strokeWidth={1.75} />
-          </button>
+          <div className="flex items-center gap-2">
+            {user.rol !== 'residente' && user.rol !== 'superadmin' && (
+              <button type="button" aria-label="Avisos" onClick={() => onNavigate('avisos')} className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl bg-white/10">
+                <Bell className="h-4 w-4" strokeWidth={1.75} />
+                {sinLeer > 0 && <span className="absolute -right-1 -top-1 rounded-full bg-amber-300 px-1 text-[10px] font-extrabold text-ink">{sinLeer}</span>}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label="Salir"
+              title="Salir"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-white/10"
+            >
+              <LogOut className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          </div>
         </header>
 
         <header className="hidden items-center justify-between gap-4 border-b border-slate-200 bg-white px-8 py-5 lg:flex">
@@ -102,7 +119,16 @@ export function AppShell({
             <h1 className="text-2xl font-extrabold tracking-tight">{title}</h1>
             {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
           </div>
-          {action}
+          <div className="flex items-center gap-3">
+            {user.rol !== 'residente' && user.rol !== 'superadmin' && (
+              <button type="button" aria-label="Avisos" onClick={() => onNavigate('avisos')} className="relative inline-flex h-10 items-center gap-2 rounded-xl border px-3 font-bold">
+                <Bell className="h-4 w-4" strokeWidth={1.75} />
+                Avisos
+                {sinLeer > 0 && <span className="rounded-full bg-ink px-2 text-xs text-white">{sinLeer}</span>}
+              </button>
+            )}
+            {action}
+          </div>
         </header>
 
         <div className="border-b border-slate-200 bg-white px-4 py-4 lg:hidden">

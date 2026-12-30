@@ -110,6 +110,7 @@ export async function turnosDelDia(
   if (await diaBloqueado(cond, fecha, query)) return []
   const hoy = todayInZone(cond.zonaHoraria, now)
   if (fecha < hoy || fecha > addDays(hoy, cond.horizonteDias)) return []
+  if (!(await diaDeTrabajo(cond.servicioId, fecha, query))) return []
 
   const franjas = await franjasDe(cond, fecha, query)
   const ocupacion = await ocupaciones(servicioId, query, now)
@@ -129,6 +130,22 @@ export async function turnosDelDia(
     }
   }
   return turnos
+}
+
+export async function assertVentanaLibre(
+  servicioId: string,
+  edificioId: string,
+  inicio: Date,
+  fin: Date,
+  query: QueryFn,
+  now = new Date(),
+): Promise<Condiciones> {
+  const cond = await condicionesDe(servicioId, edificioId, query)
+  const ocupacion = await ocupaciones(servicioId, query, now)
+  if (!hayLugar(ocupacion, cond, inicio, fin)) {
+    throw new HttpError('Ese horario se acaba de ocupar. Elegí otro turno.', 409)
+  }
+  return cond
 }
 
 export async function assertTurnoLibre(
@@ -186,6 +203,36 @@ async function franjasDe(cond: Condiciones, fecha: string, query: QueryFn) {
      order by hora_desde`,
     [cond.servicioId, dia],
   )
+}
+
+export async function diaDeTrabajo(servicioId: string, fecha: string, query: QueryFn = sql): Promise<boolean> {
+  const rows = await query<{ dias_trabajo: number[] }>('select dias_trabajo from servicio where id = $1', [servicioId])
+  const dias = rows[0]?.dias_trabajo ?? [0, 1, 2, 3, 4, 5, 6]
+  return dias.map(Number).includes(weekdayOf(fecha))
+}
+
+export async function ventanaFranja(
+  servicioId: string,
+  edificioId: string,
+  fecha: string,
+  franja: string,
+  query: QueryFn,
+): Promise<{ inicio: Date; fin: Date }> {
+  const cond = await condicionesDe(servicioId, edificioId, query)
+  if (!(await diaDeTrabajo(servicioId, fecha, query))) throw new HttpError('Ese día el servicio no se presta. Elegí otro día.')
+  if (await diaBloqueado(cond, fecha, query)) throw new HttpError('Ese día está bloqueado. Elegí otro día.')
+  const hoy = todayInZone(cond.zonaHoraria)
+  if (fecha < hoy || fecha > addDays(hoy, cond.horizonteDias)) throw new HttpError('Elegí un día dentro del plazo de reserva.')
+  const rangos: Record<string, [string, string]> = {
+    manana: ['08:00', '13:00'],
+    tarde: ['13:00', '20:00'],
+    dia: ['08:00', '22:00'],
+  }
+  const rango = rangos[franja] ?? rangos.dia
+  return {
+    inicio: zonedLocalToUtc(fecha, rango[0], cond.zonaHoraria),
+    fin: zonedLocalToUtc(fecha, rango[1], cond.zonaHoraria),
+  }
 }
 
 async function diaBloqueado(cond: Condiciones, fecha: string, query: QueryFn): Promise<boolean> {

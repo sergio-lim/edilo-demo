@@ -50,6 +50,12 @@ Este documento registra las decisiones tomadas cuando la definición no daba un 
 | D-42 | Base local | La aplicación exige `DATABASE_URL` y PostgreSQL 16. Se dejó de usar PGlite. | Las pruebas de concurrencia y los bloqueos consultivos tienen que correr contra PostgreSQL real. |
 | D-43 | Logos | En esta versión el logo y el icono se cargan como URL. | Evita depender de un almacenamiento de archivos antes de tener el volumen de Railway. La base guarda solo la referencia, como pide D-36. |
 | D-44 | Prueba inicial | Al crear una empresa, la prueba dura 14 días. | La documentación pide un período configurable y no fija la duración inicial. |
+| D-45 | Hora visible | Toda fecha y hora se muestra en la zona de la empresa con el formato `mar 5 ene, 10:00`. | Sergio vio pedidos de las 10:00 mostrados como 13:00 porque la pantalla usaba UTC. |
+| D-46 | Finalizar | Hace falta trabajador asignado y fecha y hora real. El servidor rechaza finalizar antes del día del servicio, en la zona de la empresa. | Evita cerrar un trabajo que todavía no ocurrió o que nadie realizó. |
+| D-47 | Pedido de la administración | Si lo carga la administración del edificio, se salta Pendiente de aprobación. Si es a presupuestar, sigue ese paso. | La administración ya autorizó el pedido al cargarlo. |
+| D-48 | Modalidad y quién pide | Cada edificio elige solo solicitud o calendario, y si piden los residentes o solo la administración. En solo solicitud, la franja ocupa capacidad hasta que la empresa pone la hora. | Cubre edificios que no trabajan con turnos fijos, sin perder el control de capacidad. |
+| D-49 | WhatsApp | El teléfono se normaliza con el código de país de la empresa, 598 por defecto, quitando el 0 inicial. El mensaje depende del estado. | Los números locales se cargan con 0 y WhatsApp necesita el código de país. |
+| D-50 | Días de trabajo | El servicio guarda los días de la semana en que se presta. Un día fuera de esa lista no tiene turnos ni admite una solicitud. | El horario semanal solo no alcanzaba cuando el servicio no se presta todos los días. |
 
 ## 2. Decisiones anteriores (2026-11-08) y su estado
 

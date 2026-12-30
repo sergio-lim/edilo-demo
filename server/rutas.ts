@@ -8,7 +8,7 @@ import { assertCanCreate, assertWritable, edificiosAsignados, requireEdificio, r
 import { clientIp, recordAttempt, tooManyAttempts } from './rate-limit'
 import { condicionesDe, turnosDelDia } from './disponibilidad'
 import { periodoAbierto } from './cargos'
-import { actuar, correrVencimientos, crearSolicitud, textoWhatsapp, vencerSiCorresponde } from './solicitudes'
+import { actuar, correrVencimientos, crearSolicitud, telefonoWhatsapp, textoWhatsapp, vencerSiCorresponde } from './solicitudes'
 import { resetDemo, seedIfNeeded } from './seed'
 import { fail, HttpError, json, readBody, text } from './http'
 import { addDays, formatInZone, todayInZone } from './tiempo'
@@ -30,6 +30,8 @@ export async function rutasAutenticadas(request: Request, path: string[], user: 
 
   if (request.method === 'GET' && route === 'solicitudes') return listarSolicitudes(url, user)
   if (request.method === 'POST' && route === 'solicitudes') return crear(request, user)
+  if (request.method === 'POST' && route === 'solicitudes/lote') return crearLote(request, user)
+  if (request.method === 'GET' && route === 'reportes/trabajos') return trabajosRealizados(url, user)
   if (path[0] === 'solicitudes' && path[1] && request.method === 'GET' && path.length === 2) return detalle(user, path[1])
   if (path[0] === 'solicitudes' && path[1] && path[2] === 'accion' && request.method === 'POST') {
     return accion(request, user, path[1])
@@ -325,9 +327,10 @@ async function listarSolicitudes(url: URL, user: SessionUser) {
     where += ` and t.id = $${params.length}`
   }
   const rows = await sql(
-    `select s.*, e.nombre as edificio, sv.nombre as servicio, a.numero as apartamento,
-            t.id as trabajador_id, t.nombre as trabajador
+    `select s.*, e.nombre as edificio, e.modalidad, sv.nombre as servicio, a.numero as apartamento,
+            t.id as trabajador_id, t.nombre as trabajador, c.zona_horaria
      from solicitud s
+     join configuracion_empresa c on c.empresa_id = s.empresa_id
      join edificio e on e.id = s.edificio_id
      join servicio sv on sv.id = s.servicio_id
      left join apartamento a on a.id = s.apartamento_id
@@ -346,7 +349,12 @@ async function crear(request: Request, user: SessionUser) {
   const edificioId = text(body.edificioId)
   const servicioId = text(body.servicioId)
   const inicio = new Date(String(body.inicio ?? ''))
-  if (!edificioId || !servicioId || Number.isNaN(inicio.getTime())) return fail('Elegí edificio, servicio y turno')
+  const fecha = text(body.fecha)
+  const modalidad = await sql<{ modalidad: string }>('select modalidad from edificio where id = $1', [edificioId])
+  const sinHora = body.horaDefinida === false || modalidad[0]?.modalidad === 'solicitud'
+  if (!edificioId || !servicioId || (!sinHora && Number.isNaN(inicio.getTime())) || (sinHora && !fecha)) {
+    return fail(sinHora ? 'Elegí edificio, servicio y día' : 'Elegí edificio, servicio y turno')
+  }
   await requireEdificio(user, edificioId)
 
   let apartamentoId = text(body.apartamentoId) || null
@@ -370,7 +378,7 @@ async function crear(request: Request, user: SessionUser) {
   const solicitud = await crearSolicitud(user, {
     edificioId,
     servicioId,
-    inicio,
+    inicio: sinHora ? new Date() : inicio,
     apartamentoId,
     membresiaId,
     contactoNombre: nombre,
@@ -378,8 +386,46 @@ async function crear(request: Request, user: SessionUser) {
     origen: user.rol === 'residente' ? 'app' : text(body.origen) || (user.rol === 'admin_edificio' ? 'administracion' : 'empresa'),
     confirmarDirecto: body.confirmarDirecto === true,
     notas: text(body.notas) || undefined,
+    franja: text(body.franja) || undefined,
+    horaDefinida: !sinHora,
+    fecha: fecha || undefined,
   })
   return json({ solicitud })
+}
+
+async function crearLote(request: Request, user: SessionUser) {
+  if (user.rol !== 'admin_edificio' && user.rol !== 'admin_empresa') return fail('No tenés permiso para esta acción', 403)
+  assertCanCreate(user)
+  const body = await readBody(request)
+  const filas = Array.isArray(body.filas) ? body.filas : []
+  if (filas.length === 0) return fail('Agregá al menos una fila')
+  const resultados: { fila: number; ok: boolean; id?: string; error?: string }[] = []
+  for (const [index, fila] of filas.entries()) {
+    const item = fila as Record<string, unknown>
+    try {
+      const edificioId = text(item.edificioId)
+      await requireEdificio(user, edificioId)
+      const modalidad = await sql<{ modalidad: string }>('select modalidad from edificio where id = $1', [edificioId])
+      const sinHora = modalidad[0]?.modalidad === 'solicitud' || !item.inicio
+      const solicitud = await crearSolicitud(user, {
+        edificioId,
+        servicioId: text(item.servicioId),
+        inicio: item.inicio ? new Date(String(item.inicio)) : new Date(),
+        apartamentoId: text(item.apartamentoId) || null,
+        contactoNombre: text(item.contactoNombre) || user.nombre,
+        contactoTelefono: text(item.contactoTelefono) || user.telefono || '',
+        origen: 'administracion',
+        notas: text(item.notas) || undefined,
+        franja: text(item.franja) || undefined,
+        horaDefinida: !sinHora,
+        fecha: text(item.fecha) || undefined,
+      })
+      resultados.push({ fila: index + 1, ok: true, id: solicitud.id })
+    } catch (error) {
+      resultados.push({ fila: index + 1, ok: false, error: error instanceof Error ? error.message : 'No se pudo crear' })
+    }
+  }
+  return json({ resultados })
 }
 
 async function detalle(user: SessionUser, id: string) {
@@ -399,13 +445,15 @@ async function detalle(user: SessionUser, id: string) {
      where a.solicitud_id = $1 order by a.asignado_en`,
     [id],
   )
-  const zona = await sql<{ zona_horaria: string }>(
-    `select c.zona_horaria from configuracion_empresa c where c.empresa_id = $1`,
+  const zona = await sql<{ zona_horaria: string; codigo_pais: string }>(
+    `select c.zona_horaria, c.codigo_pais from configuracion_empresa c where c.empresa_id = $1`,
     [list.empresa_id],
   )
   const vigente = asignaciones.find((item) => !item.quitado_en)
-  const whatsapp = list.contacto_telefono
-    ? `https://wa.me/${String(list.contacto_telefono).replace(/\D/g, '')}?text=${encodeURIComponent(
+  const propuesta = propuestas.find((item) => item.estado === 'pendiente')
+  const telefono = String(list.contacto_telefono || vigente?.telefono || '')
+  const whatsapp = telefono
+    ? `https://wa.me/${telefonoWhatsapp(telefono, zona[0]?.codigo_pais ?? '598')}?text=${encodeURIComponent(
         textoWhatsapp({
           contacto_nombre: String(list.contacto_nombre),
           servicio: String(list.servicio),
@@ -417,10 +465,19 @@ async function detalle(user: SessionUser, id: string) {
           estado: String(list.estado),
           direccion: String(list.direccion ?? ''),
           trabajador: vigente ? String(vigente.nombre) : null,
+          propuesto_en: propuesta ? new Date(String(propuesta.inicio_propuesto_en)) : null,
         }),
       )}`
     : null
-  return json({ solicitud: list, historial, presupuestos, propuestas, asignaciones, whatsapp })
+  return json({
+    solicitud: list,
+    historial,
+    presupuestos,
+    propuestas,
+    asignaciones,
+    whatsapp,
+    zonaHoraria: zona[0]?.zona_horaria ?? 'America/Montevideo',
+  })
 }
 
 async function listarUna(user: SessionUser, id: string) {
@@ -455,7 +512,7 @@ async function accion(request: Request, user: SessionUser, id: string) {
 async function rutasResidente(request: Request, route: string, user: SessionUser) {
   if (request.method === 'GET' && route === 'residente/inicio') {
     const membresias = await sql(
-      `select m.id, m.estado, m.edificio_id, e.nombre as edificio, a.numero as apartamento, m.empresa_id
+      `select m.id, m.estado, m.edificio_id, e.nombre as edificio, e.modalidad, e.quien_pide, a.numero as apartamento, m.empresa_id
        from membresia_residente m
        join edificio e on e.id = m.edificio_id
        join apartamento a on a.id = m.apartamento_id
@@ -464,10 +521,12 @@ async function rutasResidente(request: Request, route: string, user: SessionUser
       [user.id],
     )
     const solicitudes = await sql(
-      `select s.id, s.estado, s.inicio_en, s.precio, e.nombre as edificio, sv.nombre as servicio
+      `select s.id, s.estado, s.inicio_en, s.precio, e.nombre as edificio, sv.nombre as servicio, c.zona_horaria, a.numero as apartamento
        from solicitud s
        join edificio e on e.id = s.edificio_id
        join servicio sv on sv.id = s.servicio_id
+       join configuracion_empresa c on c.empresa_id = s.empresa_id
+       left join apartamento a on a.id = s.apartamento_id
        where s.solicitante_usuario_id = $1
        order by s.inicio_en`,
       [user.id],
@@ -588,7 +647,43 @@ async function rutasEmpresa(request: Request, route: string, path: string[], use
     )
     const porResponder = await sql<{ count: string }>(
       `select count(*)::text as count from solicitud
-       where empresa_id = $1 and estado in ('pendiente_presupuesto','pendiente_aprobacion','pendiente_confirmacion')`,
+       where empresa_id = $1 and estado in ('pendiente_presupuesto','pendiente_confirmacion')`,
+      [empresaId],
+    )
+    const hoyRows = await sql(
+      `select s.id, s.estado, s.inicio_en, e.nombre as edificio, sv.nombre as servicio, a.numero as apartamento, c.zona_horaria
+       from solicitud s
+       join edificio e on e.id = s.edificio_id
+       join servicio sv on sv.id = s.servicio_id
+       join configuracion_empresa c on c.empresa_id = s.empresa_id
+       left join apartamento a on a.id = s.apartamento_id
+       where s.empresa_id = $1 and s.inicio_en >= $2::date and s.inicio_en < ($2::date + interval '1 day')
+         and s.estado in ('confirmada', 'en_ejecucion')
+       order by s.inicio_en`,
+      [empresaId, hoy],
+    )
+    const sinTrabajador = await sql(
+      `select s.id, s.estado, s.inicio_en, e.nombre as edificio, sv.nombre as servicio, a.numero as apartamento, c.zona_horaria
+       from solicitud s
+       join edificio e on e.id = s.edificio_id
+       join servicio sv on sv.id = s.servicio_id
+       join configuracion_empresa c on c.empresa_id = s.empresa_id
+       left join apartamento a on a.id = s.apartamento_id
+       left join asignacion asig on asig.solicitud_id = s.id and asig.quitado_en is null
+       where s.empresa_id = $1 and asig.id is null
+         and s.estado in ('pendiente_confirmacion', 'confirmada', 'en_ejecucion', 'cambio_propuesto')
+       order by s.inicio_en`,
+      [empresaId],
+    )
+    const responder = await sql(
+      `select s.id, s.estado, s.inicio_en, e.nombre as edificio, sv.nombre as servicio, a.numero as apartamento, c.zona_horaria
+       from solicitud s
+       join edificio e on e.id = s.edificio_id
+       join servicio sv on sv.id = s.servicio_id
+       join configuracion_empresa c on c.empresa_id = s.empresa_id
+       left join apartamento a on a.id = s.apartamento_id
+       where s.empresa_id = $1 and s.estado in ('pendiente_presupuesto', 'pendiente_confirmacion')
+       order by s.inicio_en`,
       [empresaId],
     )
     const propuestas = await sql<{ count: string }>(
@@ -607,6 +702,9 @@ async function rutasEmpresa(request: Request, route: string, path: string[], use
       hoy,
       trabajos,
       porResponder: Number(porResponder[0]?.count ?? 0),
+      listaPorResponder: responder,
+      hoyLista: hoyRows,
+      sinTrabajador,
       propuestas: Number(propuestas[0]?.count ?? 0),
       residentesPendientes: Number(residentes[0]?.count ?? 0),
       cargosPendientes: Number(cargos[0]?.count ?? 0),
@@ -619,13 +717,19 @@ async function rutasEmpresa(request: Request, route: string, path: string[], use
     const nombre = text(body.nombre)
     const direccion = text(body.direccion)
     if (!nombre || !direccion) return fail('Completá nombre y dirección')
-    await sql('update edificio set nombre = $1, direccion = $2, notas = $3 where id = $4 and empresa_id = $5', [
-      nombre,
-      direccion,
-      text(body.notas) || null,
-      text(body.edificioId),
-      empresaId,
-    ])
+    await sql(
+      `update edificio set nombre = $1, direccion = $2, notas = $3, modalidad = $4, quien_pide = $5
+       where id = $6 and empresa_id = $7`,
+      [
+        nombre,
+        direccion,
+        text(body.notas) || null,
+        text(body.modalidad) === 'solicitud' ? 'solicitud' : 'calendario',
+        text(body.quienPide) === 'administracion' ? 'administracion' : 'residentes',
+        text(body.edificioId),
+        empresaId,
+      ],
+    )
     return json({ ok: true })
   }
   if (request.method === 'POST' && route === 'bloqueos/borrar') {
@@ -678,9 +782,9 @@ async function rutasEmpresa(request: Request, route: string, path: string[], use
     const direccion = text(body.direccion)
     if (!nombre || !direccion) return fail('Completá nombre y dirección')
     const created = await sql<{ id: string }>(
-      `insert into edificio (empresa_id, nombre, direccion, notas, es_demo)
-       values ($1,$2,$3,$4,$5) returning id`,
-      [empresaId, nombre, direccion, text(body.notas) || null, user.esDemo],
+      `insert into edificio (empresa_id, nombre, direccion, notas, es_demo, modalidad, quien_pide)
+       values ($1,$2,$3,$4,$5,$6,$7) returning id`,
+      [empresaId, nombre, direccion, text(body.notas) || null, user.esDemo, text(body.modalidad) === 'solicitud' ? 'solicitud' : 'calendario', text(body.quienPide) === 'administracion' ? 'administracion' : 'residentes'],
     )
     const codigo = nuevoCodigo()
     const token = randomBytes(16).toString('hex')
@@ -762,6 +866,9 @@ async function rutasEmpresa(request: Request, route: string, path: string[], use
           empresaId,
         ],
       )
+      if (Array.isArray(body.diasTrabajo)) {
+        await sql('update servicio set dias_trabajo = $1 where id = $2 and empresa_id = $3', [body.diasTrabajo, id, empresaId])
+      }
       if (!updated[0]) return fail('No encontrado', 404)
       await auditar({ empresaId, usuarioId: user.id, accion: 'cambiar_precio', entidad: 'servicio', entidadId: id, nuevo: body })
       return json({ id })
@@ -782,6 +889,9 @@ async function rutasEmpresa(request: Request, route: string, path: string[], use
         body.requiereAprobacion === true,
       ],
     )
+    if (Array.isArray(body.diasTrabajo)) {
+      await sql('update servicio set dias_trabajo = $1 where id = $2', [body.diasTrabajo, created[0].id])
+    }
     return json({ id: created[0].id })
   }
   if (request.method === 'POST' && route === 'servicios/edificio') {
@@ -1386,6 +1496,72 @@ async function respetarLimite(empresaId: string, tipo: 'edificios' | 'usuarios')
   if (tipo === 'usuarios' && Number(row.usados_u) >= row.limite_usuarios) {
     throw new HttpError(`Llegaste al límite de ${row.limite_usuarios} usuarios del plan`)
   }
+}
+
+async function trabajosRealizados(url: URL, user: SessionUser) {
+  if (user.rol !== 'admin_empresa' && user.rol !== 'admin_edificio') return fail('No tenés permiso para esta acción', 403)
+  const desde = text(url.searchParams.get('desde'))
+  const hasta = text(url.searchParams.get('hasta'))
+  const edificioId = text(url.searchParams.get('edificioId'))
+  const servicioId = text(url.searchParams.get('servicioId'))
+  const trabajadorId = text(url.searchParams.get('trabajadorId'))
+  if (!desde || !hasta) return fail('Elegí el período')
+  const params: unknown[] = [user.esDemo, desde, hasta]
+  let where = `s.es_demo = $1 and s.estado = 'finalizada' and coalesce(s.realizado_en, s.finalizado_en, s.inicio_en) >= $2::date and coalesce(s.realizado_en, s.finalizado_en, s.inicio_en) < ($3::date + interval '1 day')`
+  if (user.rol === 'admin_empresa') {
+    params.push(user.empresaId)
+    where += ` and s.empresa_id = $${params.length}`
+  } else {
+    params.push(await edificiosAsignados(user))
+    where += ` and s.edificio_id = any($${params.length}::uuid[])`
+  }
+  if (edificioId) {
+    params.push(edificioId)
+    where += ` and s.edificio_id = $${params.length}`
+  }
+  if (servicioId) {
+    params.push(servicioId)
+    where += ` and s.servicio_id = $${params.length}`
+  }
+  if (trabajadorId) {
+    params.push(trabajadorId)
+    where += ` and t.id = $${params.length}`
+  }
+  const rows = await sql(
+    `select s.id, s.numero, coalesce(s.realizado_en, s.finalizado_en, s.inicio_en) as realizado_en,
+            e.nombre as edificio, a.numero as apartamento, sv.nombre as servicio, t.nombre as trabajador, c.zona_horaria
+     from solicitud s
+     join edificio e on e.id = s.edificio_id
+     join servicio sv on sv.id = s.servicio_id
+     join configuracion_empresa c on c.empresa_id = s.empresa_id
+     left join apartamento a on a.id = s.apartamento_id
+     left join asignacion asig on asig.solicitud_id = s.id and asig.quitado_en is null
+     left join trabajador t on t.id = asig.trabajador_id
+     where ${where}
+     order by realizado_en`,
+    params,
+  )
+  if (text(url.searchParams.get('formato')) === 'xlsx') {
+    const { xlsxGastos } = await import('./exportar-cargos')
+    const { formatoPedido } = await import('./tiempo')
+    const sheet = [
+      ['Trabajador', 'Edificio', 'Apartamento', 'Servicio', 'Fecha y hora real'],
+      ...rows.map((row) => [
+        String(row.trabajador ?? ''),
+        String(row.edificio ?? ''),
+        String(row.apartamento ?? ''),
+        String(row.servicio ?? ''),
+        formatoPedido(String(row.realizado_en), String(row.zona_horaria)),
+      ]),
+    ]
+    return new Response(Buffer.from(xlsxGastos(sheet)), {
+      headers: {
+        'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'content-disposition': 'attachment; filename="trabajos-realizados.xlsx"',
+      },
+    })
+  }
+  return json({ trabajos: rows })
 }
 
 async function reportes(url: URL, user: SessionUser) {

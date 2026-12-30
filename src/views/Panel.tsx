@@ -8,6 +8,7 @@ import { StatusPill } from '../components/StatusPill'
 import { api } from '../lib/api'
 import type { SessionUser } from '../types'
 import { nombreEstado } from '../lib/estados'
+import { fechaEnZona, formatoPedido, horaEnZona } from '../lib/fechas'
 import { EmptyState, ErrorText, Field, PrimaryButton, SecondaryButton } from '../ui'
 
 type Row = Record<string, unknown>
@@ -67,7 +68,7 @@ export function Panel({ user, onLogout }: { user: SessionUser; onLogout: () => v
       {tab === 'reportes' && <Reportes user={user} />}
       {tab === 'avisos' && <Avisos onOpen={(id) => ir('solicitudes', id)} />}
       {tab === 'config' && <Configuracion user={user} />}
-      {tab === 'auditoria' && <Auditoria />}
+      {tab === 'trabajos' && <Trabajos user={user} />}
       {tab === 'empresas' && <Empresas />}
       {tab === 'perfil' && <Perfil onLogout={onLogout} />}
     </AppShell>
@@ -92,6 +93,7 @@ function navFor(rol: SessionUser['rol']) {
       { id: 'edificios', label: 'Residentes', shortLabel: 'Gente', icon: Building2 },
       { id: 'cargos', label: 'Cargos', shortLabel: 'Cargos', icon: Receipt },
       { id: 'reportes', label: 'Reportes', shortLabel: 'Reportes', icon: Receipt },
+      { id: 'trabajos', label: 'Trabajos realizados', shortLabel: 'Trabajos', icon: Wrench },
     ]
   }
   if (rol === 'admin_empresa') {
@@ -104,7 +106,7 @@ function navFor(rol: SessionUser['rol']) {
       { id: 'trabajadores', label: 'Trabajadores', shortLabel: 'Equipo', icon: Users },
       { id: 'cargos', label: 'Gastos', shortLabel: 'Gastos', icon: Receipt },
       { id: 'reportes', label: 'Reportes', shortLabel: 'Reportes', icon: ClipboardList },
-      { id: 'auditoria', label: 'Auditoría', shortLabel: 'Auditoría', icon: Settings },
+      { id: 'trabajos', label: 'Trabajos realizados', shortLabel: 'Trabajos', icon: Wrench },
       { id: 'config', label: 'Configuración', shortLabel: 'Ajustes', icon: Settings },
     ]
   }
@@ -130,7 +132,7 @@ function Inicio({ user, onOpen }: { user: SessionUser; onOpen: (tab: string, id?
     if (pedir) return <NuevaSolicitud user={user} onDone={() => onOpen('solicitudes')} />
     const membresias = (data?.membresias as Row[] | undefined) ?? []
     const solicitudes = (data?.solicitudes as Row[] | undefined) ?? []
-    const aprobada = membresias.find((item) => item.estado === 'aprobada')
+    const aprobada = membresias.find((item) => item.estado === 'aprobada' && item.quien_pide !== 'administracion')
     const proxima = solicitudes.find((item) => item.estado === 'confirmada')
     const esperan = solicitudes.filter((item) => item.estado === 'cambio_propuesto' || item.estado === 'pendiente_presupuesto')
     return (
@@ -142,7 +144,7 @@ function Inicio({ user, onOpen }: { user: SessionUser; onOpen: (tab: string, id?
         {proxima && (
           <button type="button" className="card-surface w-full rounded-2xl p-4 text-left" onClick={() => onOpen('solicitudes', String(proxima.id))}>
             <p className="text-sm text-muted">Próxima solicitud confirmada</p>
-            <p className="font-bold">{String(proxima.servicio)} · {cuando(proxima.inicio_en)}</p>
+            <p className="font-bold">{String(proxima.servicio)} · {formatoPedido(proxima.inicio_en, String(proxima.zona_horaria ?? 'America/Montevideo'))}</p>
           </button>
         )}
         {esperan.map((item) => (
@@ -157,22 +159,26 @@ function Inicio({ user, onOpen }: { user: SessionUser; onOpen: (tab: string, id?
   }
 
   if (user.rol === 'admin_empresa') {
-    const trabajos = (data?.trabajos as Row[] | undefined) ?? []
+    const bloques = [
+      { titulo: 'Por responder', items: (data?.listaPorResponder as Row[] | undefined) ?? [], tab: 'solicitudes' },
+      { titulo: 'Hoy', items: (data?.hoyLista as Row[] | undefined) ?? [], tab: 'calendario' },
+      { titulo: 'Sin trabajador asignado', items: (data?.sinTrabajador as Row[] | undefined) ?? [], tab: 'solicitudes' },
+    ]
     return (
-      <div className="space-y-3">
+      <div className="grid gap-4 lg:grid-cols-3">
         <ErrorText message={error} />
-        <ResumenBoton label={`Solicitudes por responder: ${String(data?.porResponder ?? '…')}`} onClick={() => onOpen('solicitudes')} />
-        <ResumenBoton label={`Propuestas esperando respuesta: ${String(data?.propuestas ?? '…')}`} onClick={() => onOpen('solicitudes')} />
-        <ResumenBoton label={`Residentes pendientes: ${String(data?.residentesPendientes ?? '…')}`} onClick={() => onOpen('edificios')} />
-        <ResumenBoton label={`Cargos pendientes de aprobar: ${String(data?.cargosPendientes ?? '…')}`} onClick={() => onOpen('cargos')} />
-        <h2 className="pt-2 text-lg font-extrabold">Trabajos de hoy y de mañana</h2>
-        {trabajos.length === 0 && <EmptyState text="No hay trabajos para hoy ni para mañana." />}
-        {trabajos.map((item) => (
-          <button key={String(item.id)} type="button" className="card-surface w-full rounded-2xl px-4 py-3 text-left" onClick={() => onOpen('solicitudes', String(item.id))}>
-            <StatusPill status={String(item.estado)} />
-            <p className="mt-1 font-bold">{String(item.servicio)} · {String(item.edificio)}</p>
-            <p className="text-sm text-muted">{cuando(item.inicio_en)}</p>
-          </button>
+        {bloques.map((bloque) => (
+          <section key={bloque.titulo} className="card-surface rounded-2xl p-4">
+            <h2 className="text-lg font-extrabold">{bloque.titulo}</h2>
+            <p className="text-3xl font-extrabold">{bloque.items.length}</p>
+            {bloque.items.slice(0, 4).map((item) => (
+              <button key={String(item.id)} type="button" className="mt-2 block w-full text-left text-sm font-bold" onClick={() => onOpen('solicitudes', String(item.id))}>
+                {String(item.servicio)} · {String(item.edificio)} · apto {String(item.apartamento ?? '—')}
+                <span className="block font-medium text-muted">{formatoPedido(item.inicio_en, String(item.zona_horaria ?? 'America/Montevideo'))}</span>
+              </button>
+            ))}
+            <button type="button" className="mt-3 font-bold text-navy" onClick={() => onOpen(bloque.tab)}>Ver {bloque.titulo.toLowerCase()}</button>
+          </section>
         ))}
       </div>
     )
@@ -209,7 +215,7 @@ function Aprobaciones({ onOpen }: { onOpen: (id: string) => void }) {
       {rows.length === 0 && <EmptyState text="No hay solicitudes ni presupuestos esperando tu respuesta." />}
       {rows.map((row) => (
         <button key={String(row.id)} type="button" onClick={() => onOpen(String(row.id))} className="card-surface flex w-full items-center justify-between rounded-2xl px-4 py-4 text-left">
-          <span className="font-bold">{String(row.servicio)} · {String(row.edificio)}</span>
+          <span className="font-bold">{String(row.servicio)} · {String(row.edificio)} · apto {String(row.apartamento ?? '—')}</span>
           <StatusPill status={String(row.estado)} />
         </button>
       ))}
@@ -284,6 +290,7 @@ function Solicitudes({ user, abrir }: { user: SessionUser; abrir: string | null 
         </div>
       )}
       <PrimaryButton onClick={() => setCreating(true)}>{user.rol === 'residente' ? 'Solicitar servicio' : 'Nueva solicitud'}</PrimaryButton>
+      {user.rol === 'admin_edificio' && <LoteSolicitudes onDone={() => load().catch(() => undefined)} />}
       {rows.length === 0 && <EmptyState text="Todavía no hay solicitudes. Pedí el primer servicio." />}
       {user.rol === 'residente' ? (
         <>
@@ -303,7 +310,7 @@ function SolicitudFila({ row, onOpen }: { row: Row; onOpen: (id: string) => void
     <button type="button" onClick={() => onOpen(String(row.id))} className="card-surface flex w-full items-center justify-between rounded-2xl px-4 py-4 text-left">
       <span>
         <span className="block font-bold">{String(row.servicio)}</span>
-        <span className="text-sm text-muted">{String(row.edificio)} · {String(row.contacto_nombre)} · {cuando(row.inicio_en)}</span>
+        <span className="text-sm text-muted">{String(row.edificio)} · apto {String(row.apartamento ?? '—')} · {String(row.contacto_nombre)} · {formatoPedido(row.inicio_en, String(row.zona_horaria ?? 'America/Montevideo'))}</span>
         {porVencer && <span className="mt-1 block text-sm font-bold text-rose-700">Por vencer</span>}
       </span>
       <StatusPill status={String(row.estado)} />
@@ -313,7 +320,7 @@ function SolicitudFila({ row, onOpen }: { row: Row; onOpen: (id: string) => void
 
 function NuevaSolicitud({ user, onDone }: { user: SessionUser; onDone: () => void }) {
   const [paso, setPaso] = useState(1)
-  const [edificios, setEdificios] = useState<{ id: string; nombre: string }[]>([])
+  const [edificios, setEdificios] = useState<{ id: string; nombre: string; modalidad?: string }[]>([])
   const [edificioId, setEdificioId] = useState('')
   const [apartamentos, setApartamentos] = useState<Row[]>([])
   const [apartamentoId, setApartamentoId] = useState('')
@@ -328,6 +335,9 @@ function NuevaSolicitud({ user, onDone }: { user: SessionUser; onDone: () => voi
   const [telefono, setTelefono] = useState('')
   const [origen, setOrigen] = useState('telefono')
   const [confirmar, setConfirmar] = useState(false)
+  const [franja, setFranja] = useState('manana')
+  const [nota, setNota] = useState('')
+  const modalidad = String((edificios.find((item) => item.id === edificioId) as { modalidad?: string } | undefined)?.modalidad ?? 'calendario')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -336,8 +346,13 @@ function NuevaSolicitud({ user, onDone }: { user: SessionUser; onDone: () => voi
       ? api<{ membresias: { edificio_id: string; edificio: string; estado: string }[] }>('residente/inicio').then((data) =>
           data.membresias.filter((item) => item.estado === 'aprobada').map((item) => ({ id: item.edificio_id, nombre: item.edificio })),
         )
-      : api<{ edificios: { id: string; nombre: string }[] }>('edificios').then((data) => data.edificios)
-    load.then((rows) => { setEdificios(rows); setEdificioId(rows[0]?.id ?? '') }).catch((err: Error) => setError(err.message))
+      : api<{ edificios: { id: string; nombre: string; modalidad?: string }[] }>('edificios').then((data) => data.edificios)
+    const residentLoad = user.rol === 'residente'
+      ? api<{ membresias: { edificio_id: string; edificio: string; estado: string; modalidad?: string; quien_pide?: string }[] }>('residente/inicio').then((data) =>
+          data.membresias.filter((item) => item.estado === 'aprobada' && item.quien_pide !== 'administracion').map((item) => ({ id: item.edificio_id, nombre: item.edificio, modalidad: item.modalidad })),
+        )
+      : load
+    residentLoad.then((rows) => { setEdificios(rows); setEdificioId(rows[0]?.id ?? '') }).catch((err: Error) => setError(err.message))
   }, [user.rol])
 
   useEffect(() => {
@@ -379,7 +394,7 @@ function NuevaSolicitud({ user, onDone }: { user: SessionUser; onDone: () => voi
         await api('solicitudes', {
           method: 'POST',
           body: JSON.stringify({
-            edificioId, servicioId, inicio, apartamentoId: apartamentoId || undefined,
+            edificioId, servicioId, inicio: modalidad === 'solicitud' ? undefined : inicio, fecha, franja, horaDefinida: modalidad !== 'solicitud', notas: nota, apartamentoId: apartamentoId || undefined,
             contactoNombre: nombre, contactoTelefono: telefono, origen: user.rol === 'residente' ? 'app' : origen,
             confirmarDirecto: user.rol === 'admin_empresa' && confirmar,
           }),
@@ -403,20 +418,27 @@ function NuevaSolicitud({ user, onDone }: { user: SessionUser; onDone: () => voi
       {paso === 2 && (
         <>
           <Field label="Día" value={fecha} onChange={setFecha} type="date" />
-          <div className="flex flex-wrap gap-2">
-            {turnos.map((item) => (
-              <button key={item.inicio} type="button" onClick={() => setInicio(item.inicio)} className={`rounded-xl px-3 py-2 font-bold ${inicio === item.inicio ? 'bg-ink text-white' : 'bg-white'}`}>
-                {item.hora}
-              </button>
-            ))}
-          </div>
-          {fecha && turnos.length === 0 && <EmptyState text="No hay turnos disponibles ese día. Elegí otra fecha." />}
+          {modalidad === 'solicitud' ? (
+            <>
+              <Select label="Franja" value={franja} onChange={setFranja} options={[{ id: 'manana', label: 'Mañana' }, { id: 'tarde', label: 'Tarde' }, { id: 'dia', label: 'Todo el día' }]} />
+              <Field label="Nota" value={nota} onChange={setNota} />
+            </>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {turnos.map((item) => (
+                <button key={item.inicio} type="button" onClick={() => setInicio(item.inicio)} className={`rounded-xl px-3 py-2 font-bold ${inicio === item.inicio ? 'bg-ink text-white' : 'bg-white'}`}>
+                  {item.hora}
+                </button>
+              ))}
+            </div>
+          )}
+          {fecha && modalidad !== 'solicitud' && turnos.length === 0 && <EmptyState text="No hay turnos disponibles ese día. Elegí otra fecha." />}
         </>
       )}
       {paso === 3 && (
         <div className="card-surface space-y-1 rounded-2xl p-4">
           <p className="font-bold">{String(servicio?.nombre ?? '')}</p>
-          <p>{fecha} {turno?.hora}</p>
+          <p>{fecha} {modalidad === 'solicitud' ? franja : turno?.hora}</p>
           <p>Importe: {precio}</p>
           <p>Forma de cobro: {forma}</p>
           {user.rol !== 'residente' && (
@@ -436,7 +458,7 @@ function NuevaSolicitud({ user, onDone }: { user: SessionUser; onDone: () => voi
         </div>
       )}
       <ErrorText message={error} />
-      <PrimaryButton type="submit" disabled={busy || (paso === 2 && !inicio) || (paso === 3 && !inicio)}>
+      <PrimaryButton type="submit" disabled={busy || (paso >= 2 && modalidad !== 'solicitud' && !inicio) || (paso >= 2 && modalidad === 'solicitud' && !fecha)}>
         {paso < 3 ? 'Continuar' : 'Enviar solicitud'}
       </PrimaryButton>
       <SecondaryButton onClick={() => (paso === 1 ? onDone() : setPaso(paso - 1))}>{paso === 1 ? 'Volver' : 'Atrás'}</SecondaryButton>
@@ -451,6 +473,7 @@ function Detalle({ id, user, onBack }: { id: string; user: SessionUser; onBack: 
   const [importe, setImporte] = useState('')
   const [detallePresupuesto, setDetallePresupuesto] = useState('')
   const [inicio, setInicio] = useState('')
+  const [realizadoEn, setRealizadoEn] = useState('')
   const [trabajadores, setTrabajadores] = useState<Row[]>([])
   const [busy, setBusy] = useState(false)
 
@@ -469,7 +492,7 @@ function Detalle({ id, user, onBack }: { id: string; user: SessionUser; onBack: 
     setBusy(true)
     setError('')
     try {
-      await api(`solicitudes/${id}/accion`, { method: 'POST', body: JSON.stringify({ accion, motivo, importe, inicio: inicio ? new Date(inicio).toISOString() : undefined, detalle: detallePresupuesto, ...extra }) })
+      await api(`solicitudes/${id}/accion`, { method: 'POST', body: JSON.stringify({ accion, motivo, importe, inicio: inicio ? new Date(inicio).toISOString() : undefined, realizadoEn: realizadoEn ? new Date(realizadoEn).toISOString() : undefined, detalle: detallePresupuesto, ...extra }) })
       await load()
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No se pudo completar'
@@ -497,7 +520,11 @@ function Detalle({ id, user, onBack }: { id: string; user: SessionUser; onBack: 
       <button type="button" onClick={onBack} className="font-bold text-navy">Volver</button>
       <h2 className="text-2xl font-extrabold">{String(solicitud.servicio)}</h2>
       <StatusPill status={estado} />
-      <p>{String(solicitud.edificio)} · {String(solicitud.contacto_nombre)} · {cuando(solicitud.inicio_en)}</p>
+      <p>{String(solicitud.edificio)} · apto {String(solicitud.apartamento ?? '—')} · {String(solicitud.contacto_nombre)} · {formatoPedido(solicitud.inicio_en, String(data.zonaHoraria ?? 'America/Montevideo'))}</p>
+      {estado === 'cambio_propuesto' && (
+        <p className="font-bold">Horario original: {formatoPedido(solicitud.inicio_en, String(data.zonaHoraria ?? 'America/Montevideo'))}. Horario nuevo: {formatoPedido((data.propuestas as Row[]).find((item) => item.estado === 'pendiente')?.inicio_propuesto_en, String(data.zonaHoraria ?? 'America/Montevideo'))}.</p>
+      )}
+      {solicitud.hora_definida === false && <p>Franja pedida: {String(solicitud.franja ?? 'día')}. La empresa pone la hora al confirmar.</p>}
       <p>Precio: {solicitud.precio ? `$ ${solicitud.precio}` : 'A presupuestar'}</p>
       <p>Forma de cobro: {String(solicitud.forma_cobro)}</p>
       <p>Trabajador: {vigente ? String(vigente.nombre) : 'Sin asignar'}</p>
@@ -522,6 +549,9 @@ function Detalle({ id, user, onBack }: { id: string; user: SessionUser; onBack: 
           <SecondaryButton onClick={() => run('rechazar', {}, '¿Rechazar la solicitud?')}>Rechazar</SecondaryButton>
         </div>
       )}
+      {user.rol === 'admin_empresa' && estado === 'pendiente_confirmacion' && solicitud.hora_definida === false && (
+        <Field label="Hora para confirmar" value={inicio} onChange={setInicio} type="datetime-local" />
+      )}
       {user.rol === 'admin_empresa' && estado === 'pendiente_confirmacion' && <PrimaryButton disabled={busy} onClick={() => run('confirmar')}>Confirmar</PrimaryButton>}
       {user.rol === 'admin_empresa' && (estado === 'pendiente_confirmacion' || estado === 'pendiente_presupuesto') && (
         <SecondaryButton onClick={() => run('rechazar', {}, '¿Rechazar la solicitud?')}>Rechazar</SecondaryButton>
@@ -541,6 +571,7 @@ function Detalle({ id, user, onBack }: { id: string; user: SessionUser; onBack: 
       {user.rol === 'admin_empresa' && estado === 'confirmada' && <PrimaryButton disabled={busy} onClick={() => run('iniciar')}>Marcar en ejecución</PrimaryButton>}
       {user.rol === 'admin_empresa' && (estado === 'confirmada' || estado === 'en_ejecucion') && (
         <>
+          <Field label="Fecha y hora real" value={realizadoEn} onChange={setRealizadoEn} type="datetime-local" />
           <PrimaryButton disabled={busy} onClick={() => run('finalizar', {}, '¿Finalizar el servicio y generar el cargo?')}>Finalizar</PrimaryButton>
           <SecondaryButton onClick={() => run('no_realizada', {}, '¿Marcar como no realizada?')}>Marcar no realizada</SecondaryButton>
         </>
@@ -569,11 +600,11 @@ function Detalle({ id, user, onBack }: { id: string; user: SessionUser; onBack: 
         <a className="block font-bold text-navy" href={data.whatsapp} target="_blank" rel="noreferrer">Abrir WhatsApp</a>
       )}
       <h3 className="font-extrabold">Historial de asignaciones</h3>
-      {asignaciones.map((item) => <p key={String(item.id)} className="text-sm">{String(item.nombre)} · {cuando(item.asignado_en)}{item.quitado_en ? ' · reemplazado' : ' · actual'}</p>)}
+      {asignaciones.map((item) => <p key={String(item.id)} className="text-sm">{String(item.nombre)} · {formatoPedido(item.asignado_en, String(data.zonaHoraria ?? 'America/Montevideo'))}{item.quitado_en ? ' · reemplazado' : ' · actual'}</p>)}
       <h3 className="font-extrabold">Línea de tiempo</h3>
       <ol className="space-y-2">
         {((data.historial as Row[]) ?? []).map((item) => (
-          <li key={String(item.id)} className="text-sm">{cuando(item.creado_en)} — {nombreAccion(item.accion)}{item.detalle ? ` · ${String(item.detalle)}` : ''}</li>
+          <li key={String(item.id)} className="text-sm">{formatoPedido(item.creado_en, String(data.zonaHoraria ?? 'America/Montevideo'))} — {nombreAccion(item.accion)}{item.detalle ? ` · ${String(item.detalle)}` : ''}</li>
         ))}
       </ol>
     </div>
@@ -590,6 +621,7 @@ function Calendario({ user, onOpen }: { user: SessionUser; onOpen: (id: string) 
   const [rows, setRows] = useState<Row[]>([])
   const [bloqueos, setBloqueos] = useState<Row[]>([])
   const [motivo, setMotivo] = useState('')
+  const [mostrarCerradas, setMostrarCerradas] = useState(false)
   const [error, setError] = useState('')
   const hasta = vista === 'dia' ? desde : vista === 'semana' ? addDaysIso(desde, 6) : lastDayOfMonth(desde)
   const vistas = user.rol === 'admin_edificio' ? (['semana', 'mes'] as const) : (['dia', 'semana', 'mes'] as const)
@@ -633,6 +665,10 @@ function Calendario({ user, onOpen }: { user: SessionUser; onOpen: (id: string) 
       {user.rol === 'admin_empresa' && (
         <Select label="Trabajador" value={trabajadorId} onChange={setTrabajadorId} options={[{ id: '', label: 'Todos los trabajadores' }, { id: 'sin', label: 'Sin asignar' }, ...trabajadores.map((item) => ({ id: String(item.id), label: String(item.nombre) }))]} />
       )}
+      <label className="flex items-center gap-2 font-bold">
+        <input type="checkbox" checked={mostrarCerradas} onChange={(event) => setMostrarCerradas(event.target.checked)} />
+        Mostrar vencidas, rechazadas y canceladas
+      </label>
       {user.rol === 'admin_empresa' && (
         <form className="flex flex-wrap gap-2" onSubmit={async (event) => {
           event.preventDefault()
@@ -652,14 +688,57 @@ function Calendario({ user, onOpen }: { user: SessionUser; onOpen: (id: string) 
           )}
         </div>
       ))}
-      {rows.length === 0 && <EmptyState text="No hay solicitudes en este período." />}
-      {rows.map((row) => (
-        <button key={String(row.id)} type="button" onClick={() => onOpen(String(row.id))} className="card-surface w-full rounded-2xl px-4 py-3 text-left">
-          <StatusPill status={String(row.estado)} />
-          <p className="mt-1 font-bold">{String(row.servicio)} · {String(row.edificio)}</p>
-          <p className="text-sm text-muted">{cuando(row.inicio_en)} · {row.trabajador ? String(row.trabajador) : 'Sin asignar'}</p>
-        </button>
-      ))}
+      <GrillaCalendario
+        vista={vista}
+        desde={vista === 'mes' ? `${desde.slice(0, 7)}-01` : desde}
+        rows={rows.filter((row) => mostrarCerradas || !['vencida', 'rechazada', 'cancelada'].includes(String(row.estado)))}
+        onOpen={onOpen}
+      />
+    </div>
+  )
+}
+
+function GrillaCalendario({ vista, desde, rows, onOpen }: { vista: 'dia' | 'semana' | 'mes'; desde: string; rows: Row[]; onOpen: (id: string) => void }) {
+  const zona = String(rows[0]?.zona_horaria ?? 'America/Montevideo')
+  if (vista === 'mes') {
+    const days = Array.from({ length: 31 }, (_, index) => addDaysIso(desde, index)).filter((day) => day.slice(0, 7) === desde.slice(0, 7))
+    return (
+      <div className="grid grid-cols-7 gap-1">
+        {days.map((day) => (
+          <div key={day} className="min-h-20 rounded-lg border bg-white p-1">
+            <p className="text-xs font-bold">{day.slice(8)}</p>
+            {rows.filter((row) => fechaEnZona(row.inicio_en, String(row.zona_horaria ?? zona)) === day).map((row) => (
+              <button key={String(row.id)} type="button" onClick={() => onOpen(String(row.id))} className="mt-1 block w-full truncate text-left text-[11px] font-bold">
+                {horaEnZona(row.inicio_en, String(row.zona_horaria ?? zona))} {String(row.servicio)}
+              </button>
+            ))}
+          </div>
+        ))}
+      </div>
+    )
+  }
+  const days = vista === 'dia' ? [desde] : Array.from({ length: 7 }, (_, index) => addDaysIso(desde, index))
+  const hours = Array.from({ length: 15 }, (_, index) => index + 8)
+  return (
+    <div className="overflow-x-auto">
+      <div className="grid min-w-[640px]" style={{ gridTemplateColumns: `64px repeat(${days.length}, minmax(80px, 1fr))` }}>
+        <div />
+        {days.map((day) => <p key={day} className="p-1 text-center text-xs font-bold">{day.slice(8)}</p>)}
+        {hours.map((hour) => (
+          <div key={hour} className="contents">
+            <p className="border-t p-1 text-xs">{String(hour).padStart(2, '0')}:00</p>
+            {days.map((day) => (
+              <div key={`${day}-${hour}`} className="min-h-12 border-l border-t p-1">
+                {rows.filter((row) => fechaEnZona(row.inicio_en, String(row.zona_horaria ?? zona)) === day && Number(horaEnZona(row.inicio_en, String(row.zona_horaria ?? zona)).slice(0, 2)) === hour).map((row) => (
+                  <button key={String(row.id)} type="button" onClick={() => onOpen(String(row.id))} className="mb-1 block w-full rounded bg-wash px-1 text-left text-[11px] font-bold">
+                    {horaEnZona(row.inicio_en, String(row.zona_horaria ?? zona))} {String(row.servicio)} · {String(row.apartamento ?? '')}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
@@ -675,12 +754,16 @@ function Edificios({ user }: { user: SessionUser }) {
   const [selected, setSelected] = useState('')
   const [detalle, setDetalle] = useState<{ apartamentos: Row[]; residentes: Row[]; administradores?: Row[]; servicios?: Row[] } | null>(null)
   const [precio, setPrecio] = useState('')
+  const [pestana, setPestana] = useState('datos')
+  const [creando, setCreando] = useState(false)
+  const [modalidad, setModalidad] = useState('calendario')
+  const [quienPide, setQuienPide] = useState('residentes')
   const [error, setError] = useState('')
 
   async function load() {
     const data = await api<{ edificios: Row[] }>('edificios')
     setRows(data.edificios)
-    if (!selected && data.edificios[0]) setSelected(String(data.edificios[0].id))
+    if (selected && !data.edificios.some((row) => String(row.id) === selected)) setSelected('')
   }
   async function loadDetalle(id: string) {
     setDetalle(await api(`edificios/${id}`))
@@ -694,32 +777,46 @@ function Edificios({ user }: { user: SessionUser }) {
   return (
     <div className="space-y-4">
       <ErrorText message={error} />
-      {user.rol === 'admin_empresa' && (
+      {user.rol === 'admin_empresa' && !creando && <PrimaryButton onClick={() => setCreando(true)}>Crear edificio</PrimaryButton>}
+      {user.rol === 'admin_empresa' && creando && (
         <form className="space-y-3" onSubmit={async (event) => {
           event.preventDefault()
-          await api('edificios', { method: 'POST', body: JSON.stringify({ nombre, direccion }) })
-          setNombre(''); setDireccion('')
+          await api('edificios', { method: 'POST', body: JSON.stringify({ nombre, direccion, modalidad, quienPide }) })
+          setNombre(''); setDireccion(''); setCreando(false)
           await load()
         }}>
           <Field label="Nombre del edificio" value={nombre} onChange={setNombre} />
           <Field label="Dirección" value={direccion} onChange={setDireccion} />
-          <PrimaryButton type="submit">Crear edificio</PrimaryButton>
+          <Select label="Modalidad" value={modalidad} onChange={setModalidad} options={[{ id: 'calendario', label: 'Con calendario' }, { id: 'solicitud', label: 'Solo solicitud' }]} />
+          <Select label="Quién pide" value={quienPide} onChange={setQuienPide} options={[{ id: 'residentes', label: 'Administración y residentes' }, { id: 'administracion', label: 'Solo la administración' }]} />
+          <PrimaryButton type="submit">Guardar edificio</PrimaryButton>
+          <SecondaryButton onClick={() => setCreando(false)}>Volver a la lista</SecondaryButton>
         </form>
       )}
-      {rows.map((row) => (
-        <button key={String(row.id)} type="button" onClick={() => setSelected(String(row.id))} className={`card-surface w-full rounded-2xl px-4 py-3 text-left ${selected === String(row.id) ? 'ring-2 ring-ink' : ''}`}>
+      {!selected && rows.map((row) => (
+        <button key={String(row.id)} type="button" onClick={() => setSelected(String(row.id))} className="card-surface w-full rounded-2xl px-4 py-3 text-left">
           <p className="font-bold">{String(row.nombre)}</p>
           <p className="text-sm text-muted">{String(row.apartamentos)} apartamentos · {String(row.pendientes)} pendientes · código {String(row.codigo ?? '')}</p>
         </button>
       ))}
-      {actual && user.rol === 'admin_empresa' && (
+      {selected && <SecondaryButton onClick={() => setSelected('')}>Volver a la lista</SecondaryButton>}
+      {selected && (
+        <div className="flex flex-wrap gap-2">
+          {['datos', 'apartamentos', 'residentes', 'precios'].map((item) => (
+            <button key={item} type="button" onClick={() => setPestana(item)} className={`rounded-xl px-3 py-2 font-bold ${pestana === item ? 'bg-ink text-white' : 'bg-white'}`}>{item}</button>
+          ))}
+        </div>
+      )}
+      {actual && pestana === 'datos' && user.rol === 'admin_empresa' && (
         <form className="space-y-2" onSubmit={async (event) => {
           event.preventDefault()
-          await api('edificios/editar', { method: 'POST', body: JSON.stringify({ edificioId: selected, nombre: actual.nombre, direccion: actual.direccion }) })
+          await api('edificios/editar', { method: 'POST', body: JSON.stringify({ edificioId: selected, nombre: actual.nombre, direccion: actual.direccion, modalidad: actual.modalidad, quienPide: actual.quien_pide }) })
           await load()
         }}>
           <Field label="Editar nombre" value={String(actual.nombre)} onChange={(value) => setRows(rows.map((row) => String(row.id) === selected ? { ...row, nombre: value } : row))} />
           <Field label="Editar dirección" value={String(actual.direccion)} onChange={(value) => setRows(rows.map((row) => String(row.id) === selected ? { ...row, direccion: value } : row))} />
+          <Select label="Modalidad" value={String(actual.modalidad ?? 'calendario')} onChange={(value) => setRows(rows.map((row) => String(row.id) === selected ? { ...row, modalidad: value } : row))} options={[{ id: 'calendario', label: 'Con calendario' }, { id: 'solicitud', label: 'Solo solicitud' }]} />
+          <Select label="Quién pide" value={String(actual.quien_pide ?? 'residentes')} onChange={(value) => setRows(rows.map((row) => String(row.id) === selected ? { ...row, quien_pide: value } : row))} options={[{ id: 'residentes', label: 'Administración y residentes' }, { id: 'administracion', label: 'Solo la administración' }]} />
           <PrimaryButton type="submit">Guardar edificio</PrimaryButton>
           <SecondaryButton onClick={async () => {
             if (!window.confirm('¿Desactivar este edificio? El historial se conserva.')) return
@@ -728,7 +825,7 @@ function Edificios({ user }: { user: SessionUser }) {
           }}>Desactivar edificio</SecondaryButton>
         </form>
       )}
-      {actual && (
+      {actual && pestana === 'datos' && (
         <div className="card-surface space-y-3 rounded-2xl p-4">
           <p className="font-bold">Código {String(actual.codigo ?? '')}</p>
           {link && <QRCodeSVG value={link} size={140} />}
@@ -736,7 +833,7 @@ function Edificios({ user }: { user: SessionUser }) {
           <SecondaryButton onClick={async () => { await api('invitaciones/renovar', { method: 'POST', body: JSON.stringify({ edificioId: selected }) }); await load() }}>Renovar invitación</SecondaryButton>
         </div>
       )}
-      {user.rol === 'admin_empresa' && selected && (
+      {user.rol === 'admin_empresa' && selected && pestana === 'apartamentos' && (
         <>
           <form className="flex gap-2" onSubmit={async (event) => {
             event.preventDefault()
@@ -761,8 +858,8 @@ function Edificios({ user }: { user: SessionUser }) {
         </>
       )}
       {detalle?.administradores?.map((item) => <p key={String(item.id)}>{String(item.nombre)} · {String(item.email)}</p>)}
-      {detalle?.apartamentos.map((item) => <p key={String(item.id)}>Apartamento {String(item.numero)}</p>)}
-      {detalle?.servicios?.map((item) => (
+      {pestana === 'apartamentos' && detalle?.apartamentos.map((item) => <p key={String(item.id)}>Apartamento {String(item.numero)}</p>)}
+      {pestana === 'precios' && detalle?.servicios?.map((item) => (
         <div key={String(item.id)} className="card-surface rounded-2xl px-4 py-3">
           <p className="font-bold">{String(item.nombre)}</p>
           <p className="text-sm">{item.precio ? `$ ${String(item.precio)}` : 'A presupuestar'} · {String(item.forma_cobro)} · {item.requiere_aprobacion ? 'Requiere aprobación' : 'Sin aprobación'}</p>
@@ -778,7 +875,7 @@ function Edificios({ user }: { user: SessionUser }) {
           )}
         </div>
       ))}
-      {detalle?.residentes.map((item) => (
+      {pestana === 'residentes' && detalle?.residentes.map((item) => (
         <div key={String(item.id)} className="card-surface flex items-center justify-between gap-2 rounded-2xl px-4 py-3">
           <span>{String(item.nombre)} · {String(item.apartamento)} · {String(item.estado)}</span>
           <span className="flex gap-2">
@@ -820,17 +917,20 @@ function Servicios() {
   const [desde, setDesde] = useState('08:00')
   const [hasta, setHasta] = useState('22:00')
   const [error, setError] = useState('')
+  const [editando, setEditando] = useState(false)
+  const [dias, setDias] = useState<number[]>([0, 1, 2, 3, 4, 5, 6])
   async function load() { setData(await api('servicios')) }
   useEffect(() => { load().catch((err: Error) => setError(err.message)) }, [])
 
   return (
     <div className="space-y-4">
       <ErrorText message={error} />
-      <form className="space-y-3" onSubmit={async (event) => {
+      {!editando && <PrimaryButton onClick={() => { setEditId(''); setNombre(''); setEditando(true) }}>Crear servicio</PrimaryButton>}
+      {editando && <form className="space-y-3" onSubmit={async (event) => {
         event.preventDefault()
-        const saved = await api<{ id: string }>('servicios', { method: 'POST', body: JSON.stringify({ id: editId || undefined, nombre, duracionMinutos: duracion, precioBase: tipo === 'fijo' ? precio : '', tipoPrecio: tipo, formaCobro: cobro, capacidad, requiereAprobacion: aprobacion }) })
+        const saved = await api<{ id: string }>('servicios', { method: 'POST', body: JSON.stringify({ id: editId || undefined, nombre, duracionMinutos: duracion, precioBase: tipo === 'fijo' ? precio : '', tipoPrecio: tipo, formaCobro: cobro, capacidad, requiereAprobacion: aprobacion, diasTrabajo: dias }) })
         await api('horarios', { method: 'POST', body: JSON.stringify({ servicioId: saved.id, franjas: Array.from({ length: 7 }, (_, dia) => ({ dia, desde, hasta })) }) })
-        setNombre(''); setEditId('')
+        setNombre(''); setEditId(''); setEditando(false)
         await load()
       }}>
         <Field label="Nombre del servicio" value={nombre} onChange={setNombre} />
@@ -842,14 +942,23 @@ function Servicios() {
         <label className="flex items-center gap-2 font-bold"><input type="checkbox" checked={aprobacion} onChange={(event) => setAprobacion(event.target.checked)} /> Requiere aprobación</label>
         <Field label="Horario desde" value={desde} onChange={setDesde} type="time" />
         <Field label="Horario hasta" value={hasta} onChange={setHasta} type="time" />
+        <div className="flex flex-wrap gap-2">
+          {['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'].map((label, dia) => (
+            <label key={label} className="flex items-center gap-1 text-sm font-bold">
+              <input type="checkbox" checked={dias.includes(dia)} onChange={() => setDias(dias.includes(dia) ? dias.filter((item) => item !== dia) : [...dias, dia])} />
+              {label}
+            </label>
+          ))}
+        </div>
         <PrimaryButton type="submit">{editId ? 'Guardar servicio' : 'Crear servicio'}</PrimaryButton>
-      </form>
+        <SecondaryButton onClick={() => setEditando(false)}>Volver a la lista</SecondaryButton>
+      </form>}
       {data?.servicios.map((item) => (
         <div key={String(item.id)} className="card-surface rounded-2xl px-4 py-3">
           <p className="font-bold">{String(item.nombre)} · {String(item.duracion_minutos)} min · capacidad {String(item.capacidad)}</p>
           <p className="text-sm">{String(item.tipo_precio)} · {item.precio_base ? `$ ${String(item.precio_base)}` : 'A presupuestar'} · {String(item.forma_cobro)}</p>
           <button type="button" className="mt-2 font-bold text-navy" onClick={() => {
-            setEditId(String(item.id)); setNombre(String(item.nombre)); setDuracion(String(item.duracion_minutos)); setCapacidad(String(item.capacidad)); setTipo(String(item.tipo_precio)); setPrecio(String(item.precio_base ?? '')); setCobro(String(item.forma_cobro)); setAprobacion(Boolean(item.requiere_aprobacion))
+            setEditId(String(item.id)); setNombre(String(item.nombre)); setDuracion(String(item.duracion_minutos)); setCapacidad(String(item.capacidad)); setTipo(String(item.tipo_precio)); setPrecio(String(item.precio_base ?? '')); setCobro(String(item.forma_cobro)); setAprobacion(Boolean(item.requiere_aprobacion)); setDias(Array.isArray(item.dias_trabajo) ? (item.dias_trabajo as number[]).map(Number) : [0, 1, 2, 3, 4, 5, 6]); setEditando(true)
           }}>Editar</button>
           <button type="button" className="ml-3 font-bold" onClick={async () => {
             if (!window.confirm('¿Desactivar este servicio?')) return
@@ -1073,7 +1182,12 @@ function Avisos({ onOpen }: { onOpen: (id: string) => void }) {
 
 function Configuracion({ user }: { user: SessionUser }) {
   if (user.rol === 'superadmin') return <PlanesMarca />
-  return <EmpresaConfig />
+  return (
+    <div className="space-y-6">
+      <EmpresaConfig />
+      <Auditoria />
+    </div>
+  )
 }
 
 function EmpresaConfig() {
@@ -1256,10 +1370,8 @@ function Auditoria() {
       <Field label="Filtrar" value={filtro} onChange={setFiltro} />
       {visibles.map((row) => (
         <div key={String(row.id)} className="card-surface rounded-2xl px-4 py-3 text-sm">
-          <p className="font-bold">{String(row.accion)} · {String(row.entidad)}</p>
-          <p>{cuando(row.creado_en)} · {String(row.usuario ?? 'Sistema')}</p>
-          <p>Antes: {JSON.stringify(row.valor_anterior)}</p>
-          <p>Después: {JSON.stringify(row.valor_nuevo)}</p>
+          <p className="font-bold">{textoAuditoria(row)}</p>
+          <p>{formatoPedido(row.creado_en)} · {String(row.usuario ?? 'Sistema')}</p>
         </div>
       ))}
     </div>
@@ -1308,6 +1420,17 @@ function Select({ label, value, onChange, options }: { label: string; value: str
   )
 }
 
+function textoAuditoria(row: Row) {
+  const quien = String(row.usuario ?? 'El sistema')
+  const accion = String(row.accion)
+  if (accion === 'cambiar_precio') {
+    const antes = row.valor_anterior as Row | null
+    const despues = row.valor_nuevo as Row | null
+    return `${quien} cambió un precio de $${String(antes?.precio ?? antes?.precio_base ?? '—')} a $${String(despues?.precio ?? despues?.precioBase ?? '—')}`
+  }
+  return `${quien} ${nombreAccion(accion).toLowerCase()} ${String(row.entidad)}`
+}
+
 function nombreAccion(value: unknown) {
   const labels: Record<string, string> = {
     crear: 'Solicitud enviada',
@@ -1329,8 +1452,8 @@ function nombreAccion(value: unknown) {
   return labels[key] ?? key
 }
 
-function cuando(value: unknown) {
-  return String(value ?? '').replace('T', ' ').slice(0, 16)
+function cuando(value: unknown, zona = 'America/Montevideo') {
+  return formatoPedido(value, zona)
 }
 
 function lastDayOfMonth(iso: string) {
@@ -1343,6 +1466,102 @@ function addDaysIso(iso: string, days: number) {
   const date = new Date(`${iso}T12:00:00`)
   date.setDate(date.getDate() + days)
   return date.toISOString().slice(0, 10)
+}
+
+function LoteSolicitudes({ onDone }: { onDone: () => void }) {
+  const [abierto, setAbierto] = useState(false)
+  const [edificioId, setEdificioId] = useState('')
+  const [edificios, setEdificios] = useState<Row[]>([])
+  const [apartamentos, setApartamentos] = useState<Row[]>([])
+  const [servicios, setServicios] = useState<Row[]>([])
+  const [filas, setFilas] = useState([{ fecha: '', apartamentoId: '', servicioId: '' }])
+  const [resultado, setResultado] = useState('')
+  useEffect(() => {
+    api<{ edificios: Row[] }>('edificios').then((data) => {
+      setEdificios(data.edificios)
+      setEdificioId(String(data.edificios[0]?.id ?? ''))
+    }).catch(() => undefined)
+  }, [])
+  useEffect(() => {
+    if (!edificioId) return
+    api<{ apartamentos: Row[] }>(`edificios/${edificioId}`).then((data) => setApartamentos(data.apartamentos)).catch(() => undefined)
+    api<{ servicios: Row[] }>(`servicios-edificio?edificioId=${edificioId}`).then((data) => {
+      setServicios(data.servicios)
+      const barbacoa = data.servicios.find((item) => String(item.nombre).toLowerCase().includes('barbacoa')) ?? data.servicios[0]
+      setFilas((current) => current.map((fila) => ({ ...fila, servicioId: fila.servicioId || String(barbacoa?.id ?? '') })))
+    }).catch(() => undefined)
+  }, [edificioId])
+  if (!abierto) return <SecondaryButton onClick={() => setAbierto(true)}>Cargar varias limpiezas</SecondaryButton>
+  return (
+    <form className="space-y-3" onSubmit={async (event) => {
+      event.preventDefault()
+      const data = await api<{ resultados: { fila: number; ok: boolean; error?: string }[] }>('solicitudes/lote', {
+        method: 'POST',
+        body: JSON.stringify({ filas: filas.map((fila) => ({ ...fila, edificioId, horaDefinida: false })) }),
+      })
+      setResultado(data.resultados.map((item) => item.ok ? `Fila ${item.fila}: creada` : `Fila ${item.fila}: ${item.error}`).join(' · '))
+      onDone()
+    }}>
+      <Select label="Edificio" value={edificioId} onChange={setEdificioId} options={edificios.map((item) => ({ id: String(item.id), label: String(item.nombre) }))} />
+      {filas.map((fila, index) => (
+        <div key={index} className="grid gap-2 md:grid-cols-3">
+          <Field label="Fecha" value={fila.fecha} onChange={(value) => setFilas(filas.map((item, i) => i === index ? { ...item, fecha: value } : item))} type="date" />
+          <Select label="Apartamento" value={fila.apartamentoId} onChange={(value) => setFilas(filas.map((item, i) => i === index ? { ...item, apartamentoId: value } : item))} options={apartamentos.map((item) => ({ id: String(item.id), label: String(item.numero) }))} />
+          <Select label="Servicio" value={fila.servicioId} onChange={(value) => setFilas(filas.map((item, i) => i === index ? { ...item, servicioId: value } : item))} options={servicios.map((item) => ({ id: String(item.id), label: String(item.nombre) }))} />
+          <button type="button" className="font-bold" onClick={() => setFilas(filas.filter((_, i) => i !== index))}>Quitar fila</button>
+        </div>
+      ))}
+      <SecondaryButton onClick={() => setFilas([...filas, { fecha: '', apartamentoId: String(apartamentos[0]?.id ?? ''), servicioId: String(servicios.find((item) => String(item.nombre).toLowerCase().includes('barbacoa'))?.id ?? servicios[0]?.id ?? '') }])}>Agregar fila</SecondaryButton>
+      <PrimaryButton type="submit">Enviar todo</PrimaryButton>
+      {resultado && <p className="font-bold">{resultado}</p>}
+    </form>
+  )
+}
+
+function Trabajos({ user }: { user: SessionUser }) {
+  const hoy = new Date().toISOString().slice(0, 10)
+  const [desde, setDesde] = useState(`${hoy.slice(0, 7)}-01`)
+  const [hasta, setHasta] = useState(hoy)
+  const [edificioId, setEdificioId] = useState('')
+  const [servicioId, setServicioId] = useState('')
+  const [trabajadorId, setTrabajadorId] = useState('')
+  const [rows, setRows] = useState<Row[]>([])
+  const [edificios, setEdificios] = useState<Row[]>([])
+  const [servicios, setServicios] = useState<Row[]>([])
+  const [trabajadores, setTrabajadores] = useState<Row[]>([])
+  const [error, setError] = useState('')
+  useEffect(() => {
+    api<{ edificios: Row[] }>('edificios').then((data) => setEdificios(data.edificios)).catch(() => undefined)
+    if (user.rol === 'admin_empresa') {
+      api<{ servicios: Row[] }>('servicios').then((data) => setServicios(data.servicios)).catch(() => undefined)
+      api<{ trabajadores: Row[] }>('trabajadores').then((data) => setTrabajadores(data.trabajadores)).catch(() => undefined)
+    }
+  }, [user.rol])
+  useEffect(() => {
+    const params = new URLSearchParams({ desde, hasta })
+    if (edificioId) params.set('edificioId', edificioId)
+    if (servicioId) params.set('servicioId', servicioId)
+    if (trabajadorId) params.set('trabajadorId', trabajadorId)
+    api<{ trabajos: Row[] }>(`reportes/trabajos?${params}`).then((data) => setRows(data.trabajos)).catch((err: Error) => setError(err.message))
+  }, [desde, hasta, edificioId, servicioId, trabajadorId])
+  return (
+    <div className="space-y-3">
+      <Field label="Desde" value={desde} onChange={setDesde} type="date" />
+      <Field label="Hasta" value={hasta} onChange={setHasta} type="date" />
+      <Select label="Edificio" value={edificioId} onChange={setEdificioId} options={[{ id: '', label: 'Todos' }, ...edificios.map((item) => ({ id: String(item.id), label: String(item.nombre) }))]} />
+      {servicios.length > 0 && <Select label="Servicio" value={servicioId} onChange={setServicioId} options={[{ id: '', label: 'Todos' }, ...servicios.map((item) => ({ id: String(item.id), label: String(item.nombre) }))]} />}
+      {trabajadores.length > 0 && <Select label="Trabajador" value={trabajadorId} onChange={setTrabajadorId} options={[{ id: '', label: 'Todos' }, ...trabajadores.map((item) => ({ id: String(item.id), label: String(item.nombre) }))]} />}
+      <ErrorText message={error} />
+      <a className="font-bold text-navy" href={`/api/reportes/trabajos?desde=${desde}&hasta=${hasta}&edificioId=${edificioId}&servicioId=${servicioId}&trabajadorId=${trabajadorId}&formato=xlsx`}>Exportar Excel</a>
+      {rows.length === 0 && <EmptyState text="No hay trabajos realizados en este período." />}
+      {rows.map((row) => (
+        <div key={String(row.id)} className="card-surface rounded-2xl px-4 py-3">
+          <p className="font-bold">{String(row.trabajador ?? 'Sin trabajador')} · {String(row.servicio)}</p>
+          <p className="text-sm">{String(row.edificio)} · apto {String(row.apartamento ?? '—')} · {formatoPedido(row.realizado_en, String(row.zona_horaria ?? 'America/Montevideo'))}</p>
+        </div>
+      ))}
+    </div>
+  )
 }
 
 function roleLabel(rol: SessionUser['rol']) {

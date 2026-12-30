@@ -154,7 +154,8 @@ describe('pruebas de entrega', () => {
     const trabajadorId = String((team.data.trabajadores as { id: string }[])[0].id)
     expect((await call('POST', `solicitudes/${id}/accion`, { cookie: world.cookieEmpresaA, body: { accion: 'asignar', trabajadorId } })).status).toBe(200)
     expect((await call('POST', `solicitudes/${id}/accion`, { cookie: world.cookieEmpresaA, body: { accion: 'iniciar' } })).status).toBe(200)
-    expect((await call('POST', `solicitudes/${id}/accion`, { cookie: world.cookieEmpresaA, body: { accion: 'finalizar' } })).status).toBe(200)
+    await sql(`update solicitud set inicio_en = now() - interval '1 hour', fin_en = now() + interval '1 hour' where id = $1`, [id])
+    expect((await call('POST', `solicitudes/${id}/accion`, { cookie: world.cookieEmpresaA, body: { accion: 'finalizar', realizadoEn: new Date().toISOString() } })).status).toBe(200)
     const again = await call('POST', `solicitudes/${id}/accion`, { cookie: world.cookieEmpresaA, body: { accion: 'finalizar' } })
     expect(again.status).toBe(400)
     const cargos = await sql<{ count: string }>('select count(*)::text as count from cargo where solicitud_id = $1', [id])
@@ -219,7 +220,17 @@ describe('pruebas de entrega', () => {
     const accepted = await call('POST', `solicitudes/${id}/accion`, { cookie: world.cookieResA, body: { accion: 'aceptar_presupuesto' } })
     expect((accepted.data.solicitud as { estado: string }).estado).toBe('pendiente_confirmacion')
     await call('POST', `solicitudes/${id}/accion`, { cookie: world.cookieEmpresaA, body: { accion: 'confirmar' } })
-    await call('POST', `solicitudes/${id}/accion`, { cookie: world.cookieEmpresaA, body: { accion: 'finalizar' } })
+    const team = await call('GET', 'trabajadores', { cookie: world.cookieEmpresaA })
+    await sql(`update trabajador_servicio set servicio_id = servicio_id where trabajador_id = $1`, [(team.data.trabajadores as { id: string }[])[0].id])
+    await sql(
+      `insert into trabajador_servicio (trabajador_id, servicio_id, empresa_id)
+       select $1, servicio_id, empresa_id from solicitud where id = $2
+       on conflict do nothing`,
+      [(team.data.trabajadores as { id: string }[])[0].id, id],
+    )
+    await call('POST', `solicitudes/${id}/accion`, { cookie: world.cookieEmpresaA, body: { accion: 'asignar', trabajadorId: (team.data.trabajadores as { id: string }[])[0].id } })
+    await sql(`update solicitud set inicio_en = now() - interval '1 hour', fin_en = now() + interval '1 hour' where id = $1`, [id])
+    await call('POST', `solicitudes/${id}/accion`, { cookie: world.cookieEmpresaA, body: { accion: 'finalizar', realizadoEn: new Date().toISOString() } })
     const cargos = await sql<{ importe: string }>('select importe from cargo where solicitud_id = $1', [id])
     expect(cargos).toHaveLength(1)
     expect(Number(cargos[0].importe)).toBe(6400)

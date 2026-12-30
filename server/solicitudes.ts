@@ -1,7 +1,8 @@
 import { sql, withServiceLock, withTransaction, type QueryFn } from './db'
 import { auditar } from './auditoria'
 import { crearCargoUnico } from './cargos'
-import { assertTurnoLibre, condicionesDe, reservaHasta } from './disponibilidad'
+import { assertTurnoLibre, assertVentanaLibre, condicionesDe, reservaHasta, ventanaFranja } from './disponibilidad'
+import { formatoPedido, todayInZone } from './tiempo'
 import { HttpError } from './http'
 import { assertTransicion, estadoInicial, type Estado } from './maquina'
 import { avisar, avisarRol } from './notificaciones'
@@ -46,10 +47,31 @@ export async function crearSolicitud(
     origen: string
     confirmarDirecto?: boolean
     notas?: string
+    franja?: string
+    horaDefinida?: boolean
+    fecha?: string
   },
 ): Promise<SolicitudRow> {
   return withServiceLock(input.servicioId, async (query) => {
-    const cond = await assertTurnoLibre(input.servicioId, input.edificioId, input.inicio, query)
+    const edificioCfg = await query<{ modalidad: string; quien_pide: string }>(
+      'select modalidad, quien_pide from edificio where id = $1',
+      [input.edificioId],
+    )
+    if (user.rol === 'residente' && edificioCfg[0]?.quien_pide === 'administracion') {
+      throw new HttpError('En este edificio los pedidos los carga la administración', 403)
+    }
+    let inicio = input.inicio
+    let finForzado: Date | null = null
+    const horaDefinida = input.horaDefinida !== false
+    if (!horaDefinida) {
+      if (!input.fecha) throw new HttpError('Elegí el día')
+      const ventana = await ventanaFranja(input.servicioId, input.edificioId, input.fecha, input.franja || 'dia', query)
+      inicio = ventana.inicio
+      finForzado = ventana.fin
+    }
+    const cond = horaDefinida
+      ? await assertTurnoLibre(input.servicioId, input.edificioId, inicio, query)
+      : await assertVentanaLibre(input.servicioId, input.edificioId, inicio, finForzado!, query)
     const empresaId = cond.empresaId
     if (user.rol === 'residente') {
       const membresia = await query(
@@ -70,6 +92,9 @@ export async function crearSolicitud(
     }
 
     let estado = estadoInicial(cond.tipoPrecio, cond.requiereAprobacion)
+    if (user.rol === 'admin_edificio' && estado === 'pendiente_aprobacion') {
+      estado = 'pendiente_confirmacion'
+    }
     if (input.confirmarDirecto) {
       if (user.rol !== 'admin_empresa') throw new HttpError('No tenés permiso para esta acción', 403)
       if (cond.tipoPrecio === 'presupuesto' || cond.requiereAprobacion) {
@@ -78,20 +103,20 @@ export async function crearSolicitud(
       estado = 'confirmada'
     }
 
-    const fin = new Date(input.inicio.getTime() + cond.duracionMinutos * 60 * 1000)
+    const fin = finForzado ?? new Date(inicio.getTime() + cond.duracionMinutos * 60 * 1000)
     const numeroRows = await query<{ numero: number }>(
       'select coalesce(max(numero), 0) + 1 as numero from solicitud where empresa_id = $1',
       [empresaId],
     )
-    const reserva = estado === 'confirmada' ? null : reservaHasta(input.inicio, cond.horasReserva)
+    const reserva = estado === 'confirmada' ? null : reservaHasta(inicio, cond.horasReserva)
     const inserted = await query<SolicitudRow>(
       `insert into solicitud (
          numero, empresa_id, edificio_id, servicio_id, apartamento_id, solicitante_usuario_id, solicitante_membresia_id,
          contacto_nombre, contacto_telefono, origen, creado_por_usuario_id, inicio_en, fin_en, estado,
          tipo_precio, precio, moneda, forma_cobro, requiere_aprobacion, reserva_vence_en, notas, es_demo,
-         confirmado_por, confirmado_en
+         confirmado_por, confirmado_en, franja, hora_definida
        ) values (
-         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24
+         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26
        ) returning *`,
       [
         numeroRows[0].numero,
@@ -105,7 +130,7 @@ export async function crearSolicitud(
         input.contactoTelefono,
         input.origen,
         user.id,
-        input.inicio.toISOString(),
+        inicio.toISOString(),
         fin.toISOString(),
         estado,
         cond.tipoPrecio,
@@ -118,6 +143,8 @@ export async function crearSolicitud(
         user.esDemo,
         estado === 'confirmada' ? user.id : null,
         estado === 'confirmada' ? new Date().toISOString() : null,
+        input.franja ?? null,
+        horaDefinida,
       ],
     )
     const solicitud = inserted[0]
@@ -301,6 +328,18 @@ async function aplicar(
 
   if (accion === 'confirmar') {
     exigir(user, ['admin_empresa'])
+    const definida = (actual as SolicitudRow & { hora_definida?: boolean }).hora_definida !== false
+    if (!definida) {
+      const inicio = new Date(String(body.inicio ?? ''))
+      if (Number.isNaN(inicio.getTime())) throw new HttpError('Indicá la hora para confirmar')
+      await assertTurnoLibre(actual.servicio_id, actual.edificio_id, inicio, query, actual.id)
+      const fin = new Date(inicio.getTime() + cond.duracionMinutos * 60 * 1000)
+      await query(`update solicitud set inicio_en = $1, fin_en = $2, hora_definida = true where id = $3`, [
+        inicio.toISOString(),
+        fin.toISOString(),
+        actual.id,
+      ])
+    }
     await query(
       `update solicitud set estado = 'confirmada', confirmado_por = $1, confirmado_en = now(), reserva_vence_en = null, actualizado_en = now() where id = $2`,
       [user.id, actual.id],
@@ -334,14 +373,16 @@ async function aplicar(
       `update solicitud set estado = 'cambio_propuesto', estado_antes_propuesta = $1, reserva_vence_en = $2, actualizado_en = now() where id = $3`,
       [actual.estado, vence.toISOString(), actual.id],
     )
-    await historial(query, actual, user.id, accion, actual.estado, 'cambio_propuesto', String(body.mensaje ?? ''))
+    const original = formatoPedido(new Date(actual.inicio_en), cond.zonaHoraria)
+    const nuevo = formatoPedido(inicio, cond.zonaHoraria)
+    await historial(query, actual, user.id, accion, actual.estado, 'cambio_propuesto', `De ${original} a ${nuevo}. ${String(body.mensaje ?? '')}`.trim())
     await avisar({
       empresaId: actual.empresa_id,
       usuarioId: actual.solicitante_usuario_id,
       solicitudId: actual.id,
       evento: 'cambio_propuesto',
       titulo: 'Cambio de horario propuesto',
-      mensaje: 'La empresa propuso otro horario. Podés aceptarlo o rechazarlo.',
+      mensaje: `Horario original: ${original}. Horario nuevo: ${nuevo}. Podés aceptarlo o rechazarlo.`,
     }, query)
     return recargar(query, actual.id)
   }
@@ -434,12 +475,22 @@ async function aplicar(
   if (accion === 'finalizar') {
     exigir(user, ['admin_empresa'])
     if (!actual.precio) throw new HttpError('La solicitud no tiene un precio para generar el cargo')
-    await query(`update solicitud set estado = 'finalizada', finalizado_en = now(), actualizado_en = now() where id = $1`, [actual.id])
+    const asignado = await query('select id from asignacion where solicitud_id = $1 and quitado_en is null', [actual.id])
+    if (asignado.length === 0) throw new HttpError('Asigná un trabajador antes de finalizar')
+    const realizado = new Date(String(body.realizadoEn ?? ''))
+    if (Number.isNaN(realizado.getTime())) throw new HttpError('Indicá la fecha y hora real de realización')
+    const diaServicio = todayInZone(cond.zonaHoraria, new Date(actual.inicio_en))
+    const hoy = todayInZone(cond.zonaHoraria)
+    if (hoy < diaServicio) throw new HttpError('No se puede finalizar antes del día del servicio')
+    await query(`update solicitud set estado = 'finalizada', finalizado_en = now(), realizado_en = $1, actualizado_en = now() where id = $2`, [
+      realizado.toISOString(),
+      actual.id,
+    ])
     await crearCargoUnico(query, {
       solicitudId: actual.id,
       concepto: 'servicio',
       importe: actual.precio,
-      fecha: new Date(actual.inicio_en),
+      fecha: realizado,
       zonaHoraria: cond.zonaHoraria,
     })
     await historial(query, actual, user.id, accion, actual.estado, 'finalizada', `Cargo de ${actual.precio}`)
@@ -654,6 +705,13 @@ async function recargar(query: QueryFn, id: string) {
   return rows[0]
 }
 
+export function telefonoWhatsapp(telefono: string, codigoPais = '598'): string {
+  let digits = telefono.replace(/\D/g, '')
+  if (digits.startsWith('0')) digits = digits.slice(1)
+  if (!digits.startsWith(codigoPais)) digits = `${codigoPais}${digits}`
+  return digits
+}
+
 export function textoWhatsapp(solicitud: {
   contacto_nombre: string
   servicio: string
@@ -665,13 +723,21 @@ export function textoWhatsapp(solicitud: {
   estado: string
   direccion?: string
   trabajador?: string | null
+  propuesto_en?: Date | null
 }): string {
-  const cuando = formatInZone(new Date(solicitud.inicio_en), solicitud.zona)
+  const cuando = formatoPedido(new Date(solicitud.inicio_en), solicitud.zona)
+  const apto = solicitud.apartamento ? `, apto ${solicitud.apartamento}` : ''
+  if (solicitud.estado === 'cambio_propuesto' && solicitud.propuesto_en) {
+    return `Hola ${solicitud.contacto_nombre}, para ${solicitud.servicio} en ${solicitud.edificio}${apto} el horario original es ${cuando} y te proponemos ${formatoPedido(solicitud.propuesto_en, solicitud.zona)}. Podés aceptarlo o rechazarlo en EDILO.`
+  }
+  if (solicitud.estado === 'confirmada' || solicitud.estado === 'en_ejecucion') {
+    return `Hola ${solicitud.contacto_nombre}, te confirmamos ${solicitud.servicio} en ${solicitud.edificio}${apto} para ${cuando}. Precio: ${solicitud.precio ?? 'a presupuestar'}.`
+  }
+  if (solicitud.estado === 'finalizada') {
+    return `Hola ${solicitud.contacto_nombre}, quedó finalizada ${solicitud.servicio} en ${solicitud.edificio}${apto}.`
+  }
   if (solicitud.trabajador) {
-    return `Hola ${solicitud.trabajador}, tenés asignada ${solicitud.servicio} en ${solicitud.edificio} el ${cuando.fecha} a las ${cuando.hora}. Dirección: ${solicitud.direccion ?? ''}.`
+    return `Hola ${solicitud.trabajador}, tenés asignada ${solicitud.servicio} en ${solicitud.edificio}${apto} para ${cuando}. Dirección: ${solicitud.direccion ?? ''}.`
   }
-  if (solicitud.estado === 'cambio_propuesto') {
-    return `Hola ${solicitud.contacto_nombre}, te proponemos otro horario para ${solicitud.servicio} en ${solicitud.edificio}. Podés aceptarlo o rechazarlo en EDILO.`
-  }
-  return `Hola ${solicitud.contacto_nombre}, te confirmamos ${solicitud.servicio} en ${solicitud.edificio}${solicitud.apartamento ? `, apartamento ${solicitud.apartamento}` : ''}, para el ${cuando.fecha} a las ${cuando.hora}. Precio: ${solicitud.precio ?? 'a presupuestar'}.`
+  return `Hola ${solicitud.contacto_nombre}, recibimos tu pedido de ${solicitud.servicio} en ${solicitud.edificio}${apto} para ${cuando}. La empresa lo tiene que confirmar.`
 }

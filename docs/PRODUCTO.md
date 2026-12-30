@@ -328,7 +328,11 @@ Los plazos son valores iniciales que cada empresa puede cambiar en su configurac
 | R14 | Solo se pueden pedir turnos que el sistema muestre como disponibles: dentro del horario del servicio, con capacidad libre, en días no bloqueados, con la anticipación mínima y dentro del horizonte de reserva. | Anticipación mínima 2 horas; horizonte 30 días |
 | R15 | Toda transición de estado pasa por la tabla de 5.3. El servidor rechaza cualquier otra. | — |
 | R16 | Rechazar, cancelar y marcar no realizada exigen motivo. | — |
-| R17 | Al finalizar se crea exactamente un cargo por solicitud. Finalizar dos veces no crea dos cargos. | — |
+| R17 | Al finalizar se crea exactamente un cargo por solicitud. Finalizar dos veces no crea dos cargos. Para finalizar hace falta un trabajador asignado y la fecha y hora real de realización. No se puede finalizar antes del día del servicio. | — |
+| R20 | Las fechas y horas se muestran en la zona horaria de la empresa, con el formato `mar 5 ene, 10:00`. | — |
+| R21 | Si la administración del edificio carga el pedido, la solicitud queda aprobada y pasa a la empresa. Si el servicio es a presupuestar, primero sigue el presupuesto. | — |
+| R22 | Cada edificio define si el pedido es solo solicitud (día, franja opcional y nota; la empresa pone la hora al confirmar) o con calendario. También define si piden los residentes o solo la administración. | — |
+| R23 | Cada servicio define los días de la semana en que se presta. Esos días se respetan en el calendario y en la modalidad solo solicitud. | — |
 | R18 | Si una empresa es suspendida por el superadministrador, sus usuarios no pueden operar; los datos se conservan. | — |
 | R19 | Los límites del plan (cantidad de edificios y de usuarios activos) se controlan al crear. Si se alcanza el límite, se muestra un mensaje que indica cuál es el límite. | Según plan |
 
@@ -343,6 +347,7 @@ Los plazos son valores iniciales que cada empresa puede cambiar en su configurac
 | Intervalo entre inicios de turno | Por servicio; si no se define, es igual a la duración | 2 horas |
 | Capacidad del turno | Por servicio: cuántos trabajos de ese servicio puede hacer la empresa al mismo tiempo, sumando todos sus edificios (D-10) | 2 equipos |
 | Capacidad por edificio | Por servicio y edificio: cuántas solicitudes del mismo edificio pueden coincidir en un turno | 1 (hay una sola barbacoa) |
+| Días de trabajo | Por servicio: qué días de la semana se presta | Lunes a viernes |
 | Días bloqueados | Por empresa: toda la empresa, un servicio o un edificio | 01/01 feriado; 15/02 mantenimiento de la barbacoa de Rambla Pocitos |
 | Anticipación mínima | Por empresa | 2 horas |
 | Horizonte de reserva | Por empresa | 30 días |

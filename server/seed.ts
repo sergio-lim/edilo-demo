@@ -61,6 +61,9 @@ async function seedDemo(): Promise<void> {
   const pocitos = await insertEdificio(este, 'Rambla Pocitos', 'Rambla Rep. del Perú 1245')
   const rodo = await insertEdificio(este, 'Torre Parque Rodó', 'Bv. Artigas 412')
   const edificioSur = await insertEdificio(sur, 'Edificio del Sur', 'Av. Rivera 900')
+  await sql(`update edificio set modalidad = 'solicitud', quien_pide = 'residentes' where id = $1`, [rodo])
+  await sql(`update edificio set modalidad = 'calendario', quien_pide = 'administracion' where id = $1`, [edificioSur])
+  await sql(`update servicio set dias_trabajo = '{1,2,3,4,5,6}' where empresa_id = $1 and nombre = 'Jardinería'`, [este])
 
   const apt = {
     p502: await insertApto(este, pocitos, '502'),
@@ -258,6 +261,14 @@ async function seedDemo(): Promise<void> {
     estado: 'finalizada',
     precio: '1500',
   })
+  await sql(`update solicitud set realizado_en = inicio_en + interval '90 minutes', hora_definida = false, franja = 'manana' where id = $1`, [finalizada])
+  await sql(`insert into asignacion (empresa_id, solicitud_id, trabajador_id, asignado_por) values ($1,$2,$3,$4)`, [este, finalizada, maria, users.este])
+  await sql(
+    `insert into notificacion (empresa_id, usuario_id, solicitud_id, evento, titulo, mensaje, correo_estado)
+     values ($1,$2,$3,'solicitud_enviada','Solicitud nueva','Hay una solicitud nueva de Valentina Demo.','omitido'),
+            ($1,$4,$3,'solicitud_enviada','Solicitud para aprobar','Hay una solicitud que espera aprobación.','omitido')`,
+    [este, users.este, finalizada, users.admin],
+  )
   await crearPedido({
     empresaId: este,
     edificioId: pocitos,

@@ -26,6 +26,24 @@ export function zonedLocalToUtc(isoDate: string, hhmm: string, timeZone: string)
   return new Date(instant)
 }
 
+export function formatoPedido(value: Date | string, timeZone: string): string {
+  const date = value instanceof Date ? value : new Date(value)
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('es-UY', {
+      timeZone,
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+      .formatToParts(date)
+      .map((part) => [part.type, part.value.replace('.', '')]),
+  )
+  return `${parts.weekday} ${parts.day} ${parts.month}, ${parts.hour}:${parts.minute}`
+}
+
 export function formatInZone(date: Date, timeZone: string): { fecha: string; hora: string } {
   const fecha = date.toLocaleDateString('en-CA', { timeZone })
   const hora = date.toLocaleTimeString('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })

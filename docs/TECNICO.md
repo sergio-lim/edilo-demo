@@ -223,6 +223,8 @@ Restricciones: único (`lower(email)`, `es_demo`). Un usuario tiene un solo rol 
 | nombre | text | |
 | direccion | text | |
 | notas | text nulo | |
+| modalidad | text | `calendario` o `solicitud` |
+| quien_pide | text | `residentes` o `administracion` |
 | activo | boolean | |
 | es_demo | boolean | |
 
